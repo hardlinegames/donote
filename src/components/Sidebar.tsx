@@ -1,9 +1,11 @@
-import { LayoutGrid, Lightbulb, PanelLeftClose, PanelLeftOpen, Plus, SlidersHorizontal } from 'lucide-react';
+import { LayoutGrid, Lightbulb, PanelLeftClose, PanelLeftOpen, Plus, Settings, ArrowUpCircle } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useT } from '../i18n/useT';
 import { Brand } from './Logo';
 import { BoardGlyph } from './BoardGlyph';
 
 export function Sidebar() {
+  const t = useT();
   const workspace = useAppStore((state) => state.workspace);
   const view = useAppStore((state) => state.view);
   const collapsed = useAppStore((state) => state.sidebarCollapsed);
@@ -11,9 +13,10 @@ export function Sidebar() {
   const setView = useAppStore((state) => state.setView);
   const setNewBoardOpen = useAppStore((state) => state.setNewBoardOpen);
   const setCollapsed = useAppStore((state) => state.setSidebarCollapsed);
+  const updateAvailable = useAppStore((state) => state.updateStatus === 'available' || state.updateStatus === 'downloading' || state.updateStatus === 'installing');
 
   return (
-    <aside className={`sidebar ${collapsed ? 'is-collapsed' : ''}`} aria-label="Navigation">
+    <aside className={`sidebar ${collapsed ? 'is-collapsed' : ''}`} aria-label={t('nav.label')}>
       <div className="sidebar-top">
         <Brand compact={collapsed} />
       </div>
@@ -22,30 +25,31 @@ export function Sidebar() {
         type="button"
         className={`new-board-btn ${collapsed ? 'is-icon' : ''}`}
         onClick={() => setNewBoardOpen(true)}
-        title="Neues Board erstellen (⌘N)"
+        title={t('nav.newBoardTitle')}
+        data-tour="new-board"
       >
         <Plus size={17} strokeWidth={2.2} aria-hidden="true" />
         {!collapsed && (
           <>
-            <span>Neues Board</span>
+            <span>{t('nav.newBoard')}</span>
             <kbd>⌘N</kbd>
           </>
         )}
       </button>
 
-      <nav className="sidebar-nav" aria-label="Hauptnavigation">
-        {!collapsed && <div className="nav-label">Arbeitsfläche</div>}
+      <nav className="sidebar-nav" aria-label={t('nav.main')}>
+        {!collapsed && <div className="nav-label">{t('nav.workspace')}</div>}
         <button
           type="button"
           className={`nav-item ${view.name === 'boards' ? 'is-active' : ''}`}
           onClick={() => setView({ name: 'boards' })}
-          title="Alle Boards"
+          title={t('nav.boards')}
           aria-current={view.name === 'boards' ? 'page' : undefined}
         >
           <LayoutGrid size={17} strokeWidth={1.9} aria-hidden="true" />
           {!collapsed && (
             <>
-              <span className="nav-text">Boards</span>
+              <span className="nav-text">{t('nav.boards')}</span>
               <span className="nav-count">{workspace.boards.length}</span>
             </>
           )}
@@ -54,20 +58,21 @@ export function Sidebar() {
           type="button"
           className={`nav-item ${view.name === 'ideas' ? 'is-active' : ''}`}
           onClick={() => setView({ name: 'ideas' })}
-          title="Ideenfinder"
+          title={t('nav.ideas')}
           aria-current={view.name === 'ideas' ? 'page' : undefined}
+          data-tour="ideas"
         >
           <Lightbulb size={17} strokeWidth={1.9} aria-hidden="true" />
           {!collapsed && (
             <>
-              <span className="nav-text">Ideenfinder</span>
+              <span className="nav-text">{t('nav.ideas')}</span>
               {workspace.ideas.length > 0 && <span className="nav-count">{workspace.ideas.length}</span>}
             </>
           )}
         </button>
 
-        {!collapsed && <div className="nav-label nav-label-boards">Deine Boards</div>}
-        <div className={`sidebar-boards ${collapsed ? 'is-collapsed' : ''}`}>
+        {!collapsed && <div className="nav-label nav-label-boards">{t('nav.yourBoards')}</div>}
+        <div className={`sidebar-boards ${collapsed ? 'is-collapsed' : ''}`} data-tour="board-list">
           {workspace.boards.map((board) => {
             const active = view.name === 'board' && view.boardId === board.id;
             return (
@@ -80,7 +85,7 @@ export function Sidebar() {
                 aria-current={active ? 'page' : undefined}
               >
                 <span className={`board-glyph tint-${board.tint}`}>
-                  <BoardGlyph icon={board.icon} size={13} strokeWidth={2} />
+                  <BoardGlyph icon={board.icon} customIcon={board.customIcon} size={13} strokeWidth={2} />
                 </span>
                 {!collapsed && <span className="board-link-title">{board.title}</span>}
               </button>
@@ -94,28 +99,33 @@ export function Sidebar() {
           type="button"
           className={`nav-item ${view.name === 'settings' ? 'is-active' : ''}`}
           onClick={() => setView({ name: 'settings' })}
-          title="Anpassen"
+          title={t('nav.settings')}
           aria-current={view.name === 'settings' ? 'page' : undefined}
+          data-tour="settings"
         >
-          <SlidersHorizontal size={17} strokeWidth={1.9} aria-hidden="true" />
-          {!collapsed && <span className="nav-text">Anpassen</span>}
+          <Settings size={17} strokeWidth={1.9} aria-hidden="true" />
+          {!collapsed && <span className="nav-text">{t('nav.settings')}</span>}
+          {updateAvailable && <span className="nav-update-dot" title={t('updates.title')} aria-hidden="true"><ArrowUpCircle size={14} strokeWidth={2} /></span>}
         </button>
         {!collapsed && (
-          <div className="offline-pill" title="Alle Daten bleiben auf diesem Mac.">
+          <div className="offline-pill" title={t('nav.offlineTitle')}>
             <span className="offline-dot" aria-hidden="true" />
-            <span>Offline · Lokal gespeichert</span>
+            <span>{t('nav.offline')}</span>
           </div>
         )}
         <button
           type="button"
           className={`nav-item collapse-btn ${collapsed ? 'is-icon' : ''}`}
           onClick={() => setCollapsed(!collapsed)}
-          title={collapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}
-          aria-label={collapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}
+          title={collapsed ? t('nav.expand') : t('nav.collapse')}
+          aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
         >
           {collapsed ? <PanelLeftOpen size={17} strokeWidth={1.9} /> : <PanelLeftClose size={17} strokeWidth={1.9} />}
-          {!collapsed && <span className="nav-text">Einklappen</span>}
+          {!collapsed && <span className="nav-text">{t('nav.collapse')}</span>}
         </button>
+        <div className="sidebar-version" title={`${t('common.version')} ${__APP_VERSION__}`}>
+          {collapsed ? `v${__APP_VERSION__}` : `Donote v${__APP_VERSION__}`}
+        </div>
       </div>
     </aside>
   );

@@ -2,6 +2,7 @@ export type ThemeId = 'midnight' | 'paper' | 'mist' | 'forest' | 'ember';
 export type CanvasPattern = 'dots' | 'grid' | 'lines' | 'plain';
 export type FontChoice = 'sans' | 'serif' | 'mono';
 export type Density = 'comfortable' | 'compact';
+export type Language = 'de' | 'en';
 
 export interface Settings {
   theme: ThemeId;
@@ -12,6 +13,10 @@ export interface Settings {
   font: FontChoice;
   fontScale: number;
   reduceMotion: boolean;
+  username: string;
+  language: Language;
+  onboarded: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -23,6 +28,10 @@ export const DEFAULT_SETTINGS: Settings = {
   font: 'sans',
   fontScale: 1,
   reduceMotion: false,
+  username: '',
+  language: 'de',
+  onboarded: false,
+  autoCheckUpdates: true,
 };
 
 export type BoardIcon =
@@ -35,7 +44,25 @@ export type BoardIcon =
   | 'compass'
   | 'flag'
   | 'layers'
-  | 'moon';
+  | 'moon'
+  | 'rocket'
+  | 'sword'
+  | 'crown'
+  | 'dice'
+  | 'book'
+  | 'music'
+  | 'camera'
+  | 'heart'
+  | 'star'
+  | 'leaf'
+  | 'feather'
+  | 'box'
+  | 'target'
+  | 'bolt'
+  | 'puzzle'
+  | 'ghost'
+  | 'gem'
+  | 'bulb';
 
 export type BoardTint =
   | 'indigo'
@@ -46,6 +73,39 @@ export type BoardTint =
   | 'lime'
   | 'violet'
   | 'slate';
+
+export const BOARD_TINTS: BoardTint[] = ['indigo', 'teal', 'coral', 'amber', 'rose', 'lime', 'violet', 'slate'];
+
+export const BOARD_ICON_KEYS: BoardIcon[] = [
+  'sparkles',
+  'gamepad',
+  'map',
+  'wrench',
+  'palette',
+  'scroll',
+  'compass',
+  'flag',
+  'layers',
+  'moon',
+  'rocket',
+  'sword',
+  'crown',
+  'dice',
+  'book',
+  'music',
+  'camera',
+  'heart',
+  'star',
+  'leaf',
+  'feather',
+  'box',
+  'target',
+  'bolt',
+  'puzzle',
+  'ghost',
+  'gem',
+  'bulb',
+];
 
 export type NoteColor =
   | 'butter'
@@ -105,7 +165,25 @@ export interface ChecklistItem extends BaseItem {
   entries: CheckEntry[];
 }
 
-export type BoardItem = NoteItem | TextItem | ImageItem | ChecklistItem;
+/** Interactive idea-finder card: every building block can be rerolled on the board. */
+export interface IdeaItem extends BaseItem {
+  type: 'idea';
+  title: string;
+  pitch: string;
+  values: Record<SlotCategory, string>;
+  slotIds: Record<SlotCategory, string>;
+  questions: string[];
+  color: NoteColor;
+}
+
+/** Small pill-shaped label / tag. */
+export interface TagItem extends BaseItem {
+  type: 'tag';
+  text: string;
+  color: NoteColor;
+}
+
+export type BoardItem = NoteItem | TextItem | ImageItem | ChecklistItem | IdeaItem | TagItem;
 export type ItemType = BoardItem['type'];
 
 export interface Connection {
@@ -120,12 +198,20 @@ export interface Viewport {
   zoom: number;
 }
 
+export interface BoardCanvasSettings {
+  pattern: CanvasPattern | 'inherit';
+  background: string | null;
+}
+
 export interface Board {
   id: string;
   title: string;
   description: string;
   icon: BoardIcon;
   tint: BoardTint;
+  /** 12x12 pixel icon drawn in the icon editor. Takes precedence over `icon`. */
+  customIcon?: string[] | null;
+  canvas?: BoardCanvasSettings;
   items: BoardItem[];
   connections: Connection[];
   viewport: Viewport;
@@ -172,6 +258,16 @@ export interface ImportedImage {
   width: number;
   height: number;
   bytes: number;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  hasUpdate: boolean;
+  url: string;
+  asset: { name: string; url: string; size: number } | null;
+  notes: string;
+  publishedAt: string;
 }
 
 export type View =

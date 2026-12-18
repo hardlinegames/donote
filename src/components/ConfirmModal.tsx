@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
+import { useT } from '../i18n/useT';
 import { Modal } from './Modal';
 
 interface ConfirmModalProps {
@@ -15,11 +16,12 @@ export function ConfirmModal({
   title,
   body,
   confirmLabel,
-  cancelLabel = 'Abbrechen',
+  cancelLabel,
   danger = true,
   onConfirm,
   onClose,
 }: ConfirmModalProps) {
+  const t = useT();
   return (
     <Modal onClose={onClose} label={title} width={420} showClose={false}>
       <div className="confirm-content">
@@ -30,7 +32,7 @@ export function ConfirmModal({
         <p className="confirm-body">{body}</p>
         <div className="modal-actions">
           <button type="button" className="btn btn-outline" onClick={onClose}>
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </button>
           <button
             type="button"

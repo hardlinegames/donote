@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { resolveAssetUrl } from '../lib/storage';
+import { useT } from '../i18n/useT';
 
 interface AssetImageProps {
   assetKey: string;
@@ -11,6 +12,7 @@ interface AssetImageProps {
 }
 
 export function AssetImage({ assetKey, alt, className, draggable = false, onLoaded }: AssetImageProps) {
+  const t = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -34,7 +36,7 @@ export function AssetImage({ assetKey, alt, className, draggable = false, onLoad
     return (
       <div className={`asset-missing ${className ?? ''}`} role="img" aria-label={alt}>
         <ImageOff size={20} strokeWidth={1.7} aria-hidden="true" />
-        <span>Bild nicht gefunden</span>
+        <span>{t('items.imageMissing')}</span>
       </div>
     );
   }

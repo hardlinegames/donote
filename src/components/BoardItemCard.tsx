@@ -1,26 +1,34 @@
 import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { Check, GripHorizontal, Maximize2, Plus, X } from 'lucide-react';
+import { Check, Dices, GripHorizontal, Maximize2, Plus, X } from 'lucide-react';
 import type {
   BoardItem,
   ChecklistItem,
+  GeneratedIdea,
+  IdeaItem,
   ImageItem,
   NoteItem,
+  SlotCategory,
+  TagItem,
   TextItem,
   TextStyle,
 } from '../lib/types';
 import { NOTE_COLORS } from '../data/noteColors';
+import { SLOT_CATEGORIES, ALL_UNLOCKED, buildIdea, maskOnly, rollSlots, slotsFromIdea } from '../lib/ideaGenerator';
 import { uid } from '../lib/format';
+import { useT } from '../i18n/useT';
 import { AssetImage } from './AssetImage';
 
 export type ItemPatch = Partial<Omit<NoteItem, 'type'>> &
   Partial<Omit<TextItem, 'type'>> &
   Partial<Omit<ImageItem, 'type'>> &
-  Partial<Omit<ChecklistItem, 'type'>>;
+  Partial<Omit<ChecklistItem, 'type'>> &
+  Partial<Omit<IdeaItem, 'type'>> &
+  Partial<Omit<TagItem, 'type'>>;
 
 interface BoardItemCardProps {
   item: BoardItem;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (event?: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean }) => void;
   onStartMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onStartResize: (event: ReactPointerEvent<HTMLElement>) => void;
   onStartConnect: (event: ReactPointerEvent<HTMLElement>, side: 'left' | 'right') => void;
@@ -28,13 +36,6 @@ interface BoardItemCardProps {
   onPatch: (patch: ItemPatch, options?: { history?: boolean }) => void;
   onOpenImage: () => void;
 }
-
-const TEXT_PLACEHOLDERS: Record<TextStyle, string> = {
-  heading: 'Große Überschrift',
-  subheading: 'Untertitel',
-  body: 'Schreibe einen Gedanken …',
-  quote: 'Ein Zitat oder Leitsatz …',
-};
 
 function useEditSession(onBeginEdit: () => void) {
   const active = useRef(false);
@@ -67,7 +68,7 @@ function Frame({
 }: {
   item: BoardItem;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (event?: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean }) => void;
   onStartMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onStartResize: (event: ReactPointerEvent<HTMLElement>) => void;
   onStartConnect: (event: ReactPointerEvent<HTMLElement>, side: 'left' | 'right') => void;
@@ -75,12 +76,17 @@ function Frame({
   style?: CSSProperties;
   children: ReactNode;
 }) {
+  const t = useT();
   return (
     <div
       className={`board-item item-${item.type} item-kind-${className} ${selected ? 'is-selected' : ''}`}
       data-item-id={item.id}
       style={{ left: item.x, top: item.y, width: item.width, height: item.height, zIndex: item.z, ...style }}
-      onPointerDown={onSelect}
+      onPointerDown={(event) => {
+        if (event.button === 0 || event.button === 2) {
+          onSelect({ shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey });
+        }
+      }}
     >
       {children}
       <button
@@ -88,8 +94,8 @@ function Frame({
         className="item-handle"
         onPointerDown={onStartMove}
         onClick={(event) => event.preventDefault()}
-        title="Karte verschieben"
-        aria-label="Karte verschieben"
+        title={t('items.move')}
+        aria-label={t('items.move')}
       >
         <GripHorizontal size={15} strokeWidth={2.1} aria-hidden="true" />
       </button>
@@ -100,8 +106,8 @@ function Frame({
           event.stopPropagation();
           onStartConnect(event, 'left');
         }}
-        title="Verbindung ziehen"
-        aria-label="Verbindung ziehen"
+        title={t('items.connect')}
+        aria-label={t('items.connect')}
       />
       <button
         type="button"
@@ -110,8 +116,8 @@ function Frame({
           event.stopPropagation();
           onStartConnect(event, 'right');
         }}
-        title="Verbindung ziehen"
-        aria-label="Verbindung ziehen"
+        title={t('items.connect')}
+        aria-label={t('items.connect')}
       />
       <button
         type="button"
@@ -120,8 +126,8 @@ function Frame({
           event.stopPropagation();
           onStartResize(event);
         }}
-        title="Größe ändern"
-        aria-label="Größe ändern"
+        title={t('items.resize')}
+        aria-label={t('items.resize')}
       >
         <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
           <path d="M8 1 L1 8 M8 4.5 L4.5 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" fill="none" />
@@ -131,16 +137,9 @@ function Frame({
   );
 }
 
-function NoteCard({
-  item,
-  selected,
-  onSelect,
-  onStartMove,
-  onStartResize,
-  onStartConnect,
-  onBeginEdit,
-  onPatch,
-}: BoardItemCardProps & { item: NoteItem }) {
+function NoteCard(props: BoardItemCardProps & { item: NoteItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch } = props;
+  const t = useT();
   const session = useEditSession(onBeginEdit);
   const colors = NOTE_COLORS[item.color] ?? NOTE_COLORS.paper;
 
@@ -159,8 +158,8 @@ function NoteCard({
         <input
           className="note-title"
           value={item.title}
-          placeholder="Titel der Notiz"
-          aria-label="Titel der Notiz"
+          placeholder={t('items.noteTitle')}
+          aria-label={t('items.noteTitle')}
           maxLength={90}
           spellCheck={false}
           onFocus={session.onFocus}
@@ -173,8 +172,8 @@ function NoteCard({
         <textarea
           className="note-text"
           value={item.text}
-          placeholder="Schreibe deinen Gedanken …"
-          aria-label="Inhalt der Notiz"
+          placeholder={t('items.notePlaceholder')}
+          aria-label={t('items.notePlaceholder')}
           spellCheck={false}
           onFocus={session.onFocus}
           onBlur={session.onBlur}
@@ -188,17 +187,16 @@ function NoteCard({
   );
 }
 
-function TextCard({
-  item,
-  selected,
-  onSelect,
-  onStartMove,
-  onStartResize,
-  onStartConnect,
-  onBeginEdit,
-  onPatch,
-}: BoardItemCardProps & { item: TextItem }) {
+function TextCard(props: BoardItemCardProps & { item: TextItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch } = props;
+  const t = useT();
   const session = useEditSession(onBeginEdit);
+  const placeholders: Record<TextStyle, string> = {
+    heading: t('items.textHeading'),
+    subheading: t('items.textSubheading'),
+    body: t('items.textBody'),
+    quote: t('items.textQuote'),
+  };
   return (
     <Frame
       item={item}
@@ -213,8 +211,8 @@ function TextCard({
         <textarea
           className="text-content"
           value={item.text}
-          placeholder={TEXT_PLACEHOLDERS[item.style]}
-          aria-label="Text"
+          placeholder={placeholders[item.style]}
+          aria-label={t('items.text')}
           spellCheck={false}
           onFocus={session.onFocus}
           onBlur={session.onBlur}
@@ -228,16 +226,9 @@ function TextCard({
   );
 }
 
-function ChecklistCard({
-  item,
-  selected,
-  onSelect,
-  onStartMove,
-  onStartResize,
-  onStartConnect,
-  onBeginEdit,
-  onPatch,
-}: BoardItemCardProps & { item: ChecklistItem }) {
+function ChecklistCard(props: BoardItemCardProps & { item: ChecklistItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch } = props;
+  const t = useT();
   const session = useEditSession(onBeginEdit);
   const colors = NOTE_COLORS[item.color] ?? NOTE_COLORS.paper;
 
@@ -261,8 +252,8 @@ function ChecklistCard({
         <input
           className="note-title"
           value={item.title}
-          placeholder="Checkliste"
-          aria-label="Titel der Checkliste"
+          placeholder={t('items.checklist')}
+          aria-label={t('items.checklistTitle')}
           maxLength={80}
           spellCheck={false}
           onFocus={session.onFocus}
@@ -278,7 +269,7 @@ function ChecklistCard({
               <button
                 type="button"
                 className={`check-toggle ${entry.done ? 'is-checked' : ''}`}
-                aria-label={entry.done ? 'Als offen markieren' : 'Als erledigt markieren'}
+                aria-label={entry.done ? t('items.markOpen') : t('items.markDone')}
                 aria-pressed={entry.done}
                 onClick={() =>
                   updateEntries(
@@ -292,8 +283,8 @@ function ChecklistCard({
               <input
                 className="check-input"
                 value={entry.text}
-                placeholder="Punkt …"
-                aria-label="Checklisten-Punkt"
+                placeholder={t('items.checkPlaceholder')}
+                aria-label={t('items.checkAria')}
                 spellCheck={false}
                 onFocus={session.onFocus}
                 onBlur={session.onBlur}
@@ -308,8 +299,8 @@ function ChecklistCard({
               <button
                 type="button"
                 className="check-remove"
-                title="Punkt entfernen"
-                aria-label="Punkt entfernen"
+                title={t('items.removePoint')}
+                aria-label={t('items.removePoint')}
                 onClick={() => updateEntries(item.entries.filter((current) => current.id !== entry.id), true)}
               >
                 <X size={12} strokeWidth={2.2} aria-hidden="true" />
@@ -322,7 +313,7 @@ function ChecklistCard({
             onClick={() => updateEntries([...item.entries, { id: uid(), text: '', done: false }], true)}
           >
             <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
-            Punkt hinzufügen
+            {t('items.addPoint')}
           </button>
         </div>
       </div>
@@ -330,17 +321,9 @@ function ChecklistCard({
   );
 }
 
-function ImageCard({
-  item,
-  selected,
-  onSelect,
-  onStartMove,
-  onStartResize,
-  onStartConnect,
-  onBeginEdit,
-  onPatch,
-  onOpenImage,
-}: BoardItemCardProps & { item: ImageItem }) {
+function ImageCard(props: BoardItemCardProps & { item: ImageItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch, onOpenImage } = props;
+  const t = useT();
   const session = useEditSession(onBeginEdit);
   return (
     <Frame
@@ -371,8 +354,8 @@ function ImageCard({
           event.stopPropagation();
           onOpenImage();
         }}
-        title="In voller Auflösung ansehen"
-        aria-label="Bild in voller Auflösung ansehen"
+        title={t('items.viewFull')}
+        aria-label={t('items.viewFullAria')}
       >
         <Maximize2 size={14} strokeWidth={2} aria-hidden="true" />
       </button>
@@ -380,8 +363,8 @@ function ImageCard({
         <input
           className="image-caption"
           value={item.caption}
-          placeholder="Bildunterschrift …"
-          aria-label="Bildunterschrift"
+          placeholder={t('items.caption')}
+          aria-label={t('items.captionAria')}
           maxLength={120}
           spellCheck={false}
           onPointerDown={(event) => event.stopPropagation()}
@@ -401,6 +384,131 @@ function ImageCard({
   );
 }
 
+function TagCard(props: BoardItemCardProps & { item: TagItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch } = props;
+  const t = useT();
+  const session = useEditSession(onBeginEdit);
+  const colors = NOTE_COLORS[item.color] ?? NOTE_COLORS.paper;
+  return (
+    <Frame
+      item={item}
+      selected={selected}
+      onSelect={onSelect}
+      onStartMove={onStartMove}
+      onStartResize={onStartResize}
+      onStartConnect={onStartConnect}
+      className="tag"
+      style={{ '--note-bg': colors.bg, '--note-ink': colors.ink } as CSSProperties}
+    >
+      <div className="item-surface tag-surface">
+        <input
+          className="tag-input"
+          value={item.text}
+          placeholder={t('items.tagPlaceholder')}
+          aria-label={t('items.tagAria')}
+          maxLength={40}
+          spellCheck={false}
+          onFocus={session.onFocus}
+          onBlur={session.onBlur}
+          onChange={(event) => {
+            session.beforeChange();
+            onPatch({ text: event.target.value });
+          }}
+        />
+      </div>
+    </Frame>
+  );
+}
+
+function IdeaCard(props: BoardItemCardProps & { item: IdeaItem }) {
+  const { item, selected, onSelect, onStartMove, onStartResize, onStartConnect, onBeginEdit, onPatch } = props;
+  const t = useT();
+  const colors = NOTE_COLORS[item.color] ?? NOTE_COLORS.paper;
+
+  const reroll = (category?: SlotCategory) => {
+    const base = slotsFromIdea(item as GeneratedIdea, rollSlots());
+    const next = rollSlots(base, category ? maskOnly(category) : ALL_UNLOCKED);
+    const built = buildIdea(next);
+    onBeginEdit();
+    onPatch({
+      title: built.title,
+      pitch: built.pitch,
+      values: built.values,
+      slotIds: built.slotIds,
+      questions: built.questions,
+    });
+  };
+
+  return (
+    <Frame
+      item={item}
+      selected={selected}
+      onSelect={onSelect}
+      onStartMove={onStartMove}
+      onStartResize={onStartResize}
+      onStartConnect={onStartConnect}
+      className="idea"
+      style={{ '--note-bg': colors.bg, '--note-ink': colors.ink } as CSSProperties}
+    >
+      <div className="item-surface idea-surface">
+        <div className="idea-card-head">
+          <span className="idea-card-eyebrow">{t('items.ideaSketch')}</span>
+          <button
+            type="button"
+            className="idea-card-reroll"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              reroll();
+            }}
+            title={t('items.ideaRerollAll')}
+            aria-label={t('items.ideaRerollAll')}
+          >
+            <Dices size={14} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="idea-card-scroll">
+          <h3 className="idea-card-title">{item.title}</h3>
+          <p className="idea-card-pitch">{item.pitch}</p>
+          <div className="idea-card-slots">
+            {SLOT_CATEGORIES.map((category) => (
+              <div key={category} className="idea-card-row">
+                <div className="idea-card-row-copy">
+                  <span className="idea-card-row-label">{t(`ideaSlots.${category}`)}</span>
+                  <span className="idea-card-row-value">{item.values[category]}</span>
+                </div>
+                <button
+                  type="button"
+                  className="idea-card-dice"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    reroll(category);
+                  }}
+                  title={t('items.ideaReroll', { slot: t(`ideaSlots.${category}`) })}
+                  aria-label={t('items.ideaReroll', { slot: t(`ideaSlots.${category}`) })}
+                >
+                  <Dices size={13} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+          {item.questions.length > 0 && (
+            <div className="idea-card-questions">
+              <span className="idea-card-row-label">{t('inspector.ideaQuestions')}</span>
+              <ul>
+                {item.questions.slice(0, 2).map((question) => (
+                  <li key={question}>{question}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
 export function BoardItemCard(props: BoardItemCardProps) {
   switch (props.item.type) {
     case 'note':
@@ -411,6 +519,10 @@ export function BoardItemCard(props: BoardItemCardProps) {
       return <ChecklistCard {...props} item={props.item} />;
     case 'image':
       return <ImageCard {...props} item={props.item} />;
+    case 'tag':
+      return <TagCard {...props} item={props.item} />;
+    case 'idea':
+      return <IdeaCard {...props} item={props.item} />;
     default:
       return null;
   }

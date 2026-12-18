@@ -3,14 +3,17 @@ import type {
   BoardItem,
   ChecklistItem,
   Connection,
+  IdeaItem,
   ImageItem,
   ImportedImage,
   NoteItem,
+  TagItem,
   TextItem,
   Workspace,
 } from './types';
 import { importSample } from './storage';
 import { createBoardFromTemplate } from '../data/templates';
+import { buildIdea, rollSlots } from './ideaGenerator';
 import { uid } from './format';
 
 export async function createSeedWorkspace(): Promise<Workspace> {
@@ -197,5 +200,107 @@ export async function createSeedWorkspace(): Promise<Workspace> {
     ideas: [],
     createdAt: stamp,
     updatedAt: now - 120000,
+  };
+}
+
+/** Board that guides new users through the app with the spotlight tour. */
+export function createTutorialBoard(): Board {
+  const now = Date.now();
+  let z = 1;
+  const items: BoardItem[] = [];
+  const connections: Connection[] = [];
+
+  const heading: TextItem = {
+    id: uid(),
+    type: 'text',
+    x: 70,
+    y: 40,
+    width: 820,
+    height: 110,
+    z: z++,
+    createdAt: now,
+    style: 'heading',
+    text: 'Willkommen bei Donote',
+  };
+  items.push(heading);
+
+  const intro: NoteItem = {
+    id: uid(),
+    type: 'note',
+    x: 70,
+    y: 180,
+    width: 330,
+    height: 240,
+    z: z++,
+    createdAt: now,
+    title: 'Dein Denkraum',
+    text: 'Notizen, Texte, Bilder, Checklisten, Ideen und Labels liegen frei auf dem Canvas. Ziehe sie an die Stelle, die für dich passt.',
+    color: 'rose',
+  };
+  items.push(intro);
+
+  const steps: ChecklistItem = {
+    id: uid(),
+    type: 'checklist',
+    x: 450,
+    y: 180,
+    width: 310,
+    height: 270,
+    z: z++,
+    createdAt: now,
+    title: 'So startest du',
+    color: 'sky',
+    entries: [
+      { id: uid(), text: 'Neues Board anlegen', done: false },
+      { id: uid(), text: 'Idee im Ideenfinder kombinieren', done: false },
+      { id: uid(), text: 'Bild in Originalqualität hinzufügen', done: false },
+      { id: uid(), text: 'Board exportieren oder importieren', done: false },
+    ],
+  };
+  items.push(steps);
+
+  const generated = buildIdea(rollSlots());
+  const idea: IdeaItem = {
+    id: uid(),
+    type: 'idea',
+    x: 810,
+    y: 180,
+    width: 420,
+    height: 470,
+    z: z++,
+    createdAt: now,
+    ...generated,
+    color: 'butter',
+  };
+  items.push(idea);
+
+  const tag: TagItem = {
+    id: uid(),
+    type: 'tag',
+    x: 70,
+    y: 452,
+    width: 190,
+    height: 46,
+    z: z++,
+    createdAt: now,
+    text: 'Tutorial',
+    color: 'mint',
+  };
+  items.push(tag);
+
+  connections.push({ id: uid(), from: intro.id, to: steps.id }, { id: uid(), from: steps.id, to: idea.id });
+
+  return {
+    id: uid(),
+    title: 'Tutorial',
+    description: 'Ein geführtes Board für den ersten Blick in Donote.',
+    icon: 'compass',
+    tint: 'violet',
+    items,
+    connections,
+    viewport: { x: 46, y: 24, zoom: 0.6 },
+    needsFit: true,
+    createdAt: now,
+    updatedAt: now,
   };
 }

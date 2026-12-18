@@ -3,6 +3,7 @@ import { ImageOff, Maximize, Minus, Plus, X } from 'lucide-react';
 import type { ImageItem } from '../lib/types';
 import { clamp, formatBytes, formatDimensions } from '../lib/format';
 import { resolveAssetUrl } from '../lib/storage';
+import { useT } from '../i18n/useT';
 
 interface LightboxProps {
   item: ImageItem;
@@ -13,6 +14,7 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 5;
 
 export function Lightbox({ item, onClose }: LightboxProps) {
+  const t = useT();
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -127,7 +129,7 @@ export function Lightbox({ item, onClose }: LightboxProps) {
       className="lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={`Bildansicht: ${item.name}`}
+      aria-label={t('misc.lightboxAria', { name: item.name })}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -136,10 +138,10 @@ export function Lightbox({ item, onClose }: LightboxProps) {
         <div className="lightbox-title">
           <span className="lightbox-name">{item.name}</span>
           <span className="lightbox-meta">
-            {formatDimensions(width, height)} · {formatBytes(item.bytes)} · Originaldatei
+            {t('misc.lightboxMeta', { dims: formatDimensions(width, height), size: formatBytes(item.bytes) })}
           </span>
         </div>
-        <button type="button" className="lightbox-icon-btn" onClick={onClose} aria-label="Bildansicht schließen" title="Schließen (Esc)">
+        <button type="button" className="lightbox-icon-btn" onClick={onClose} aria-label={t('misc.lightboxClose')} title={t('misc.closeTitle')}>
           <X size={20} strokeWidth={2} />
         </button>
       </header>
@@ -149,17 +151,14 @@ export function Lightbox({ item, onClose }: LightboxProps) {
         className={`lightbox-stage ${zoom > 1 ? 'can-pan' : ''} ${dragging ? 'is-dragging' : ''}`}
         onPointerDown={onPointerDown}
         onDoubleClick={() => {
-          if (zoom === 1) {
-            zoomTo(2);
-          } else {
-            reset();
-          }
+          if (zoom === 1) zoomTo(2);
+          else reset();
         }}
       >
         {failed && (
           <div className="lightbox-failed">
             <ImageOff size={28} strokeWidth={1.6} aria-hidden="true" />
-            <span>Die Originaldatei wurde nicht gefunden.</span>
+            <span>{t('misc.lightboxMissing')}</span>
           </div>
         )}
         {!failed && url && (
@@ -179,7 +178,7 @@ export function Lightbox({ item, onClose }: LightboxProps) {
             onError={() => setFailed(true)}
           />
         )}
-        {!failed && !url && <div className="lightbox-loading">Bild wird geladen …</div>}
+        {!failed && !url && <div className="lightbox-loading">{t('misc.lightboxLoading')}</div>}
       </div>
 
       <footer className="lightbox-foot">
@@ -189,8 +188,8 @@ export function Lightbox({ item, onClose }: LightboxProps) {
             className="lightbox-icon-btn"
             onClick={() => zoomTo(zoom / 1.25)}
             disabled={zoom <= MIN_ZOOM}
-            aria-label="Verkleinern"
-            title="Verkleinern (−)"
+            aria-label={t('misc.lightboxZoomOut')}
+            title={t('misc.lightboxZoomOutTitle')}
           >
             <Minus size={17} strokeWidth={2} />
           </button>
@@ -202,21 +201,21 @@ export function Lightbox({ item, onClose }: LightboxProps) {
             className="lightbox-icon-btn"
             onClick={() => zoomTo(zoom * 1.25)}
             disabled={zoom >= MAX_ZOOM}
-            aria-label="Vergrößern"
-            title="Vergrößern (+)"
+            aria-label={t('misc.lightboxZoomIn')}
+            title={t('misc.lightboxZoomInTitle')}
           >
             <Plus size={17} strokeWidth={2} />
           </button>
           <span className="lightbox-divider" aria-hidden="true" />
-          <button type="button" className="lightbox-text-btn" onClick={showActualSize} title="Originalgröße anzeigen">
+          <button type="button" className="lightbox-text-btn" onClick={showActualSize} title={t('misc.lightboxActualTitle')}>
             <Maximize size={14} strokeWidth={2} aria-hidden="true" />
             1:1
           </button>
           <button type="button" className="lightbox-text-btn" onClick={reset} disabled={zoom === 1}>
-            Einpassen
+            {t('misc.lightboxFit')}
           </button>
         </div>
-        <span className="lightbox-hint">Scrollen zum Zoomen · Ziehen zum Verschieben · Doppelklick für 200 %</span>
+        <span className="lightbox-hint">{t('misc.lightboxHint')}</span>
       </footer>
     </div>
   );

@@ -1,7 +1,9 @@
 import { X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useT } from '../i18n/useT';
 
 export function Toast() {
+  const t = useT();
   const toast = useAppStore((state) => state.toast);
   const dismiss = useAppStore((state) => state.dismissToast);
 
@@ -23,7 +25,7 @@ export function Toast() {
           {toast.actionLabel}
         </button>
       )}
-      <button type="button" className="toast-close" onClick={dismiss} aria-label="Hinweis schließen" title="Schließen">
+      <button type="button" className="toast-close" onClick={dismiss} aria-label={t('misc.toastClose')} title={t('common.close')}>
         <X size={14} />
       </button>
     </div>

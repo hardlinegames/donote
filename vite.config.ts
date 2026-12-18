@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 function contentSecurityPolicy(isDev: boolean): Plugin {
   const policy = isDev
@@ -17,6 +20,9 @@ function contentSecurityPolicy(isDev: boolean): Plugin {
 export default defineConfig(({ command }) => ({
   base: './',
   plugins: [react(), contentSecurityPolicy(command === 'serve')],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,

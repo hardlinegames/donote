@@ -1,35 +1,32 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useT } from '../i18n/useT';
 import { TEMPLATES, TEMPLATE_MAP, type TemplateId } from '../data/templates';
 import { Modal } from './Modal';
 import { BoardGlyph } from './BoardGlyph';
 
-const DEFAULT_TITLES: Record<TemplateId, string> = {
-  blank: 'Neues Board',
-  concept: 'Mein Spielkonzept',
-  level: 'Level-Konzept',
-  mechanic: 'Mechanik-Labor',
-  sprint: 'Ideen-Sprint',
-};
-
 export function TemplateModal() {
+  const t = useT();
   const open = useAppStore((state) => state.newBoardOpen);
   const setOpen = useAppStore((state) => state.setNewBoardOpen);
   const createBoard = useAppStore((state) => state.createBoard);
   const [templateId, setTemplateId] = useState<TemplateId>('blank');
-  const [title, setTitle] = useState(DEFAULT_TITLES.blank);
+  const [title, setTitle] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const defaultTitle = (id: TemplateId) => t(`templates.${id}.defaultTitle`);
 
   useEffect(() => {
     if (!open) return;
     setTemplateId('blank');
-    setTitle(DEFAULT_TITLES.blank);
+    setTitle(t('templates.blank.defaultTitle'));
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 60);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!open) return null;
@@ -38,23 +35,23 @@ export function TemplateModal() {
   const close = () => setOpen(false);
   const chooseTemplate = (id: TemplateId) => {
     setTemplateId(id);
-    setTitle(DEFAULT_TITLES[id]);
+    setTitle(defaultTitle(id));
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    createBoard(title.trim() || DEFAULT_TITLES[templateId], templateId);
+    createBoard(title.trim() || defaultTitle(templateId), templateId);
   };
 
   return (
-    <Modal onClose={close} label="Neues Board erstellen" width={700} className="template-modal">
+    <Modal onClose={close} label={t('templates.title')} width={700} className="template-modal">
       <form onSubmit={submit}>
         <div className="modal-head">
-          <span className="eyebrow">Neuer Denkraum</span>
-          <h2 className="modal-title">Neues Board</h2>
-          <p className="modal-subtitle">Wähle einen Startpunkt. Du kannst alles später umbauen, ergänzen oder löschen.</p>
+          <span className="eyebrow">{t('templates.eyebrow')}</span>
+          <h2 className="modal-title">{t('templates.title')}</h2>
+          <p className="modal-subtitle">{t('templates.subtitle')}</p>
         </div>
 
-        <div className="template-grid" role="radiogroup" aria-label="Board-Vorlage">
+        <div className="template-grid" role="radiogroup" aria-label={t('templates.gridAria')}>
           {TEMPLATES.map((template) => {
             const active = template.id === templateId;
             return (
@@ -70,8 +67,8 @@ export function TemplateModal() {
                   <BoardGlyph icon={template.icon} size={19} strokeWidth={1.9} />
                 </span>
                 <span className="template-copy">
-                  <span className="template-name">{template.name}</span>
-                  <span className="template-desc">{template.description}</span>
+                  <span className="template-name">{t(`templates.${template.id}.name`)}</span>
+                  <span className="template-desc">{t(`templates.${template.id}.desc`)}</span>
                 </span>
               </button>
             );
@@ -79,7 +76,7 @@ export function TemplateModal() {
         </div>
 
         <label className="field-label" htmlFor="new-board-title">
-          Name des Boards
+          {t('templates.nameLabel')}
         </label>
         <input
           id="new-board-title"
@@ -87,7 +84,7 @@ export function TemplateModal() {
           className="text-input text-input-lg"
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          placeholder="z. B. Mein neues Spiel"
+          placeholder={t('templates.placeholder')}
           maxLength={70}
           autoComplete="off"
         />
@@ -95,14 +92,14 @@ export function TemplateModal() {
         <div className="template-foot">
           <span className="template-hint">
             <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" />
-            {selected.name}: {selected.description}
+            {t(`templates.${selected.id}.name`)}: {t(`templates.${selected.id}.desc`)}
           </span>
           <div className="modal-actions">
             <button type="button" className="btn btn-outline" onClick={close}>
-              Abbrechen
+              {t('templates.cancel')}
             </button>
             <button type="submit" className="btn btn-primary">
-              Board erstellen
+              {t('templates.create')}
               <ArrowRight size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           </div>

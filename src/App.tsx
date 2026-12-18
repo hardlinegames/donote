@@ -1,23 +1,30 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { initApp, useAppStore } from './store/useAppStore';
 import { applyAppearance } from './data/themes';
 import { flushSave, startAutosave } from './lib/autosave';
 import { isEditingTarget } from './lib/format';
+import { useT } from './i18n/useT';
 import { LogoMark } from './components/Logo';
 import { Sidebar } from './components/Sidebar';
 import { TemplateModal } from './components/TemplateModal';
 import { Toast } from './components/Toast';
+import { Onboarding } from './components/Onboarding';
+import { Tour } from './components/Tour';
 import { BoardsView } from './views/BoardsView';
 import { BoardView } from './views/BoardView';
 import { IdeasView } from './views/IdeasView';
 import { SettingsView } from './views/SettingsView';
 
 export default function App() {
+  const t = useT();
   const hydrated = useAppStore((state) => state.hydrated);
   const settings = useAppStore((state) => state.settings);
   const view = useAppStore((state) => state.view);
   const boards = useAppStore((state) => state.workspace.boards);
   const setView = useAppStore((state) => state.setView);
+  const onboardingOpen = useAppStore((state) => state.onboardingOpen);
+  const tourActive = useAppStore((state) => state.tourActive);
+  const checkedUpdatesRef = useRef(false);
 
   useEffect(() => {
     void initApp();
@@ -40,6 +47,19 @@ export default function App() {
       stopAutosave();
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
+  }, [hydrated]);
+
+  // Check GitHub for a newer release once per session (desktop only).
+  useEffect(() => {
+    if (!hydrated || checkedUpdatesRef.current) return;
+    checkedUpdatesRef.current = true;
+    const state = useAppStore.getState();
+    if (state.settings.onboarded && state.settings.autoCheckUpdates && window.donote?.checkUpdates) {
+      const timer = window.setTimeout(() => {
+        void useAppStore.getState().checkUpdates(false);
+      }, 2500);
+      return () => window.clearTimeout(timer);
+    }
   }, [hydrated]);
 
   // Global shortcuts for views outside the canvas.
@@ -80,9 +100,13 @@ export default function App() {
       <div className="splash">
         <LogoMark size={46} />
         <span className="splash-name">donote</span>
-        <span className="splash-hint">Denkraum wird vorbereitet …</span>
+        <span className="splash-hint">{t('misc.splash')}</span>
       </div>
     );
+  }
+
+  if (onboardingOpen) {
+    return <Onboarding />;
   }
 
   const activeBoard = view.name === 'board' ? boards.find((board) => board.id === view.boardId) : undefined;
@@ -99,7 +123,9 @@ export default function App() {
         {view.name === 'settings' && <SettingsView />}
       </main>
       <TemplateModal />
+      <Tour />
       <Toast />
+      {tourActive && <span className="sr-only" aria-live="polite">{t('onboarding.stepFinish')}</span>}
     </div>
   );
 }

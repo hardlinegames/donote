@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useT } from '../i18n/useT';
 
 interface ModalProps {
   children: ReactNode;
@@ -11,6 +12,7 @@ interface ModalProps {
 }
 
 export function Modal({ children, onClose, label, width = 520, className, showClose = true }: ModalProps) {
+  const t = useT();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -31,7 +33,7 @@ export function Modal({ children, onClose, label, width = 520, className, showCl
     >
       <div className={`modal ${className ?? ''}`} style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={label}>
         {showClose && (
-          <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label="Schließen" title="Schließen">
+          <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label={t('misc.modalClose')} title={t('misc.closeTitle')}>
             <X size={18} />
           </button>
         )}

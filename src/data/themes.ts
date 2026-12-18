@@ -1,4 +1,5 @@
 import type { FontChoice, Settings, ThemeId } from '../lib/types';
+import { setActiveLanguage } from '../i18n';
 
 export interface Theme {
   id: ThemeId;
@@ -157,15 +158,15 @@ export const THEME_MAP: Record<ThemeId, Theme> = THEMES.reduce(
   {} as Record<ThemeId, Theme>,
 );
 
-export const ACCENTS: { name: string; value: string }[] = [
-  { name: 'Limette', value: '#c8f169' },
-  { name: 'Koralle', value: '#ff8f6b' },
-  { name: 'Bernstein', value: '#f0b35b' },
-  { name: 'Himmel', value: '#5aa9f8' },
-  { name: 'Veilchen', value: '#a78bfa' },
-  { name: 'Rose', value: '#f472b6' },
-  { name: 'Minze', value: '#5fd4b0' },
-  { name: 'Graphit', value: '#9aa3b2' },
+export const ACCENTS: { key: string; name: string; value: string }[] = [
+  { key: 'lime', name: 'Limette', value: '#c8f169' },
+  { key: 'coral', name: 'Koralle', value: '#ff8f6b' },
+  { key: 'amber', name: 'Bernstein', value: '#f0b35b' },
+  { key: 'sky', name: 'Himmel', value: '#5aa9f8' },
+  { key: 'violet', name: 'Veilchen', value: '#a78bfa' },
+  { key: 'rose', name: 'Rose', value: '#f472b6' },
+  { key: 'mint', name: 'Minze', value: '#5fd4b0' },
+  { key: 'graphite', name: 'Graphit', value: '#9aa3b2' },
 ];
 
 const FONT_STACKS: Record<FontChoice, { ui: string; display: string }> = {
@@ -239,4 +240,5 @@ export function applyAppearance(settings: Settings): void {
   root.classList.toggle('density-compact', settings.density === 'compact');
   root.dataset.theme = settings.theme;
   root.style.colorScheme = theme.mode;
+  setActiveLanguage(settings.language ?? 'de');
 }

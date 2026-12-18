@@ -9,35 +9,52 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  BoxSelect,
+  Download,
+  Hand,
   ImagePlus,
+  Lightbulb,
   ListChecks,
   Loader2,
   Maximize,
   Minus,
+  Move,
+  MousePointer2,
   Plus,
   Redo2,
+  SlidersHorizontal,
   Sparkles,
   StickyNote,
+  Tag,
   Type,
   Undo2,
+  X,
+  type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import type {
   Board,
   BoardItem,
+  CanvasPattern,
   ChecklistItem,
   Connection,
+  IdeaItem,
   ImageItem,
   ImportedImage,
   NoteColor,
   NoteItem,
+  TagItem,
   TextItem,
   Viewport,
 } from '../lib/types';
 import { clamp, isEditingTarget, truncate, uid } from '../lib/format';
 import { importDroppedFiles, pickImages } from '../lib/storage';
+import { exportBoard } from '../lib/boards';
 import { NOTE_COLORS } from '../data/noteColors';
+import { ALL_UNLOCKED, buildIdea, rollSlots, slotsFromIdea } from '../lib/ideaGenerator';
+import { useT } from '../i18n/useT';
 import { BoardGlyph } from '../components/BoardGlyph';
+import { IconEditorModal } from '../components/IconEditorModal';
 import { BoardItemCard, type ItemPatch } from '../components/BoardItemCard';
 import { Inspector } from '../components/Inspector';
 import { Lightbox } from '../components/Lightbox';
@@ -45,16 +62,31 @@ import { Lightbox } from '../components/Lightbox';
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.5;
 const COLOR_CYCLE: NoteColor[] = ['butter', 'rose', 'sky', 'mint', 'lavender', 'tangerine', 'paper'];
+const CANVAS_BACKGROUNDS: (string | null)[] = [
+  null,
+  '#0d1017',
+  '#101a22',
+  '#151020',
+  '#0f1a14',
+  '#f5f0e6',
+  '#eef2f7',
+  '#f7f1f5',
+  '#1b1b1f',
+];
+
+type ToolId = 'select' | 'multi' | 'move' | 'pan';
+
+const TOOLS: { id: ToolId; labelKey: string; hintKey: string; Icon: LucideIcon }[] = [
+  { id: 'select', labelKey: 'tools.select', hintKey: 'tools.selectHint', Icon: MousePointer2 },
+  { id: 'multi', labelKey: 'tools.multi', hintKey: 'tools.multiHint', Icon: BoxSelect },
+  { id: 'move', labelKey: 'tools.move', hintKey: 'tools.moveHint', Icon: Move },
+  { id: 'pan', labelKey: 'tools.pan', hintKey: 'tools.panHint', Icon: Hand },
+];
+
+const PATTERN_IDS: CanvasPattern[] = ['dots', 'grid', 'lines', 'plain'];
 
 function roundZoom(value: number): number {
   return Math.round(clamp(value, MIN_ZOOM, MAX_ZOOM) * 1000) / 1000;
-}
-
-function itemLabel(item: BoardItem): string {
-  if (item.type === 'note') return item.title.trim() || 'Notiz';
-  if (item.type === 'text') return truncate(item.text.trim() || 'Text', 34);
-  if (item.type === 'checklist') return item.title.trim() || 'Checkliste';
-  return item.caption.trim() || item.name || 'Bild';
 }
 
 function edgeGeometry(from: BoardItem, to: BoardItem): { d: string; start: { x: number; y: number }; end: { x: number; y: number } } {
@@ -67,15 +99,11 @@ function edgeGeometry(from: BoardItem, to: BoardItem): { d: string; start: { x: 
   let c1: { x: number; y: number };
   let c2: { x: number; y: number };
 
-  // Prefer the side where the cards actually have free space. This avoids
-  // wide loops when two cards overlap on one axis.
   const sideBySide = to.x >= from.x + from.width || from.x >= to.x + to.width;
   const stacked = to.y >= from.y + from.height || from.y >= to.y + to.height;
   const useHorizontal = sideBySide || (!stacked && Math.abs(dx) > Math.abs(dy));
 
   if (!sideBySide && !stacked) {
-    // Overlapping cards: connect the facing edges along the center line, so
-    // the line stays short instead of looping around the cards.
     const length = Math.hypot(dx, dy) || 1;
     const ux = dx / length;
     const uy = dy / length;
@@ -122,6 +150,13 @@ interface ConnectingLine {
   y2: number;
 }
 
+interface Marquee {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 function MiniMap({
   board,
   canvasWidth,
@@ -133,6 +168,7 @@ function MiniMap({
   canvasHeight: number;
   onCenter: (worldX: number, worldY: number) => void;
 }) {
+  const t = useT();
   if (board.items.length === 0 || canvasWidth < 560 || canvasHeight < 10) return null;
 
   const vp = board.viewport;
@@ -182,8 +218,8 @@ function MiniMap({
     <div
       className="minimap"
       onPointerDown={onPointerDown}
-      title="Klicken oder ziehen, um den Ausschnitt zu verschieben"
-      aria-label="Minikarte: Ausschnitt verschieben"
+      title={t('board.minimapTitle')}
+      aria-label={t('board.minimapAria')}
       role="presentation"
     >
       <div className="minimap-inner">
@@ -220,7 +256,8 @@ function MiniMap({
 
 function BoardCanvas({ board }: { board: Board }) {
   const boardId = board.id;
-  const pattern = useAppStore((state) => state.settings.pattern);
+  const t = useT();
+  const settingsPattern = useAppStore((state) => state.settings.pattern);
   const canUndo = useAppStore((state) => state.past.length > 0);
   const canRedo = useAppStore((state) => state.future.length > 0);
   const saveState = useAppStore((state) => state.saveState);
@@ -228,35 +265,42 @@ function BoardCanvas({ board }: { board: Board }) {
   const redo = useAppStore((state) => state.redo);
   const notify = useAppStore((state) => state.notify);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tool, setTool] = useState<ToolId>('select');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
-  // Refs mirror the selection synchronously so keyboard shortcuts act on the
-  // item that was just clicked, even before the next render commits.
-  const selectedIdRef = useRef<string | null>(null);
+  const selectedIdsRef = useRef<string[]>([]);
   const selectedConnectionIdRef = useRef<string | null>(null);
+  const toolRef = useRef<ToolId>('select');
   const [lightboxId, setLightboxId] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [panning, setPanning] = useState(false);
   const [connectingLine, setConnectingLine] = useState<ConnectingLine | null>(null);
+  const [marquee, setMarquee] = useState<Marquee | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [importing, setImporting] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [iconEditorOpen, setIconEditorOpen] = useState(false);
+  const [canvasPanelOpen, setCanvasPanelOpen] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const spaceRef = useRef(false);
   const titleSessionRef = useRef(false);
   const initialFitDoneRef = useRef(false);
 
+  toolRef.current = tool;
   const items = board.items;
   const connections = board.connections;
   const viewport = board.viewport;
-  const selectedItem = selectedId ? items.find((item) => item.id === selectedId) ?? null : null;
+  const selectedItem = selectedIds.length === 1 ? items.find((item) => item.id === selectedIds[0]) ?? null : null;
   const selectedConnection = selectedConnectionId ? connections.find((connection) => connection.id === selectedConnectionId) ?? null : null;
   const lightboxItem = lightboxId ? items.find((item) => item.id === lightboxId && item.type === 'image') ?? null : null;
 
+  const effectivePattern: CanvasPattern =
+    board.canvas?.pattern && board.canvas.pattern !== 'inherit' ? board.canvas.pattern : settingsPattern;
+  const canvasBackground = board.canvas?.background ?? null;
+
   const getBoard = () => useAppStore.getState().workspace.boards.find((entry) => entry.id === boardId);
   const getViewport = (): Viewport => getBoard()?.viewport ?? { x: 0, y: 0, zoom: 1 };
-
   const snapshot = () => useAppStore.getState().snapshot();
 
   const setViewport = (patch: Partial<Viewport>) => {
@@ -282,21 +326,35 @@ function BoardCanvas({ board }: { board: Board }) {
     mutateItems((_, list) => list.map((item) => (item.id === id ? ({ ...item, ...patch } as BoardItem) : item)), { history });
   };
 
-  selectedIdRef.current = selectedId;
+  selectedIdsRef.current = selectedIds;
   selectedConnectionIdRef.current = selectedConnectionId;
 
-  const selectItem = (id: string | null) => {
-    selectedIdRef.current = id;
+  const setSelection = (ids: string[]) => {
+    selectedIdsRef.current = ids;
     selectedConnectionIdRef.current = null;
-    setSelectedId(id);
+    setSelectedIds(ids);
     setSelectedConnectionId(null);
+  };
+
+  const selectItem = (id: string | null, mods?: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean }) => {
+    if (!id) {
+      setSelection([]);
+      return;
+    }
+    const additive = toolRef.current === 'multi' || Boolean(mods?.shiftKey || mods?.metaKey || mods?.ctrlKey);
+    if (additive) {
+      const current = selectedIdsRef.current;
+      setSelection(current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
+    } else {
+      setSelection([id]);
+    }
   };
 
   const selectConnection = (id: string | null) => {
     selectedConnectionIdRef.current = id;
-    selectedIdRef.current = null;
+    selectedIdsRef.current = [];
     setSelectedConnectionId(id);
-    setSelectedId(null);
+    setSelectedIds([]);
   };
 
   const centerOn = (worldX: number, worldY: number) => {
@@ -336,7 +394,7 @@ function BoardCanvas({ board }: { board: Board }) {
       return;
     }
     const topInset = 88;
-    const sideInset = 30;
+    const sideInset = 90;
     const bottomInset = 66;
     const availW = Math.max(220, rect.width - sideInset * 2);
     const availH = Math.max(200, rect.height - topInset - bottomInset);
@@ -437,6 +495,47 @@ function BoardCanvas({ board }: { board: Board }) {
     selectItem(checklist.id);
   };
 
+  const addIdea = () => {
+    const width = 420;
+    const height = 470;
+    const position = itemDropOrigin(width, height);
+    const generated = buildIdea(rollSlots());
+    const idea: IdeaItem = {
+      id: uid(),
+      type: 'idea',
+      ...position,
+      width,
+      height,
+      z: nextZ(),
+      createdAt: Date.now(),
+      ...generated,
+      color: COLOR_CYCLE[(items.length + 1) % COLOR_CYCLE.length],
+    };
+    mutateItems((_, list) => [...list, idea], { history: true });
+    selectItem(idea.id);
+    notify(t('ideas.ideaCardAdded'));
+  };
+
+  const addTag = () => {
+    const width = 190;
+    const height = 46;
+    const position = itemDropOrigin(width, height);
+    const color = COLOR_CYCLE[(items.length + 5) % COLOR_CYCLE.length];
+    const tag: TagItem = {
+      id: uid(),
+      type: 'tag',
+      ...position,
+      width,
+      height,
+      z: nextZ(),
+      createdAt: Date.now(),
+      text: '',
+      color,
+    };
+    mutateItems((_, list) => [...list, tag], { history: true });
+    selectItem(tag.id);
+  };
+
   const addImportedImages = async (loader: () => Promise<ImportedImage[]>) => {
     if (importing) return;
     setImporting(true);
@@ -483,10 +582,10 @@ function BoardCanvas({ board }: { board: Board }) {
       });
       mutateItems((_, list) => [...list, ...newItems], { history: true });
       selectItem(newItems[newItems.length - 1].id);
-      notify(imported.length === 1 ? 'Bild hinzugefügt – Originalqualität bleibt erhalten.' : `${imported.length} Bilder hinzugefügt.`);
+      notify(imported.length === 1 ? t('board.imageAddedOne') : t('board.imageAddedMany', { n: imported.length }));
     } catch (error) {
       console.error('Bildimport fehlgeschlagen:', error);
-      notify('Bild konnte nicht importiert werden.');
+      notify(t('board.imageFailed'));
     } finally {
       setImporting(false);
     }
@@ -504,10 +603,7 @@ function BoardCanvas({ board }: { board: Board }) {
       (connection) =>
         (connection.from === fromId && connection.to === toId) || (connection.from === toId && connection.to === fromId),
     );
-    if (exists) {
-      notify('Diese Karten sind schon verbunden.');
-      return;
-    }
+    if (exists) return;
     const connection: Connection = { id: uid(), from: fromId, to: toId };
     useAppStore.getState().mutateBoard(
       boardId,
@@ -527,53 +623,71 @@ function BoardCanvas({ board }: { board: Board }) {
       selectConnection(null);
       return;
     }
-    const activeId = selectedIdRef.current;
-    if (!activeId) return;
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
     useAppStore.getState().mutateBoard(
       boardId,
       (current) => ({
         ...current,
-        items: current.items.filter((entry) => entry.id !== activeId),
-        connections: current.connections.filter((entry) => entry.from !== activeId && entry.to !== activeId),
+        items: current.items.filter((entry) => !idSet.has(entry.id)),
+        connections: current.connections.filter((entry) => !idSet.has(entry.from) && !idSet.has(entry.to)),
       }),
       { history: true },
     );
-    selectItem(null);
+    setSelection([]);
   };
 
   const duplicateSelected = () => {
     const current = getBoard();
-    const activeId = selectedIdRef.current;
-    if (!current || !activeId) return;
-    const original = current.items.find((entry) => entry.id === activeId);
-    if (!original) return;
-    const copyBase = {
-      ...original,
-      id: uid(),
-      x: original.x + 36,
-      y: original.y + 36,
-      z: current.items.reduce((max, item) => Math.max(max, item.z), 0) + 1,
-      createdAt: Date.now(),
-    };
-    const copy: BoardItem =
-      copyBase.type === 'checklist'
+    const ids = selectedIdsRef.current;
+    if (!current || ids.length === 0) return;
+    const originals = current.items.filter((entry) => ids.includes(entry.id));
+    if (originals.length === 0) return;
+    let z = current.items.reduce((max, item) => Math.max(max, item.z), 0);
+    const now = Date.now();
+    const copies: BoardItem[] = originals.map((original) => {
+      z += 1;
+      const copyBase = { ...original, id: uid(), x: original.x + 36, y: original.y + 36, z, createdAt: now };
+      return copyBase.type === 'checklist'
         ? { ...copyBase, entries: copyBase.entries.map((entry) => ({ ...entry, id: uid() })) }
         : copyBase;
-    mutateItems((_, list) => [...list, copy], { history: true });
-    selectItem(copy.id);
+    });
+    mutateItems((_, list) => [...list, ...copies], { history: true });
+    setSelection(copies.map((copy) => copy.id));
   };
 
   const bringToFront = () => {
-    const activeId = selectedIdRef.current;
-    if (!activeId) return;
-    patchItem(activeId, { z: nextZ() }, true);
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    let z = nextZ();
+    mutateItems(
+      (_, list) => list.map((item) => (ids.includes(item.id) ? { ...item, z: z++ } : item)),
+      { history: true },
+    );
   };
 
   const sendToBack = () => {
-    const activeId = selectedIdRef.current;
-    if (!activeId) return;
-    const minZ = items.reduce((min, item) => Math.min(min, item.z), 0);
-    patchItem(activeId, { z: minZ - 1 }, true);
+    const ids = selectedIdsRef.current;
+    if (ids.length === 0) return;
+    let z = items.reduce((min, item) => Math.min(min, item.z), 0) - ids.length;
+    mutateItems(
+      (_, list) => list.map((item) => (ids.includes(item.id) ? { ...item, z: z++ } : item)),
+      { history: true },
+    );
+  };
+
+  const rerollIdeaItem = (item: IdeaItem) => {
+    const next = rollSlots(slotsFromIdea(item, rollSlots()), ALL_UNLOCKED);
+    const built = buildIdea(next);
+    snapshot();
+    patchItem(item.id, {
+      title: built.title,
+      pitch: built.pitch,
+      values: built.values,
+      slotIds: built.slotIds,
+      questions: built.questions,
+    });
   };
 
   const startPan = (event: ReactPointerEvent<HTMLElement>) => {
@@ -605,10 +719,21 @@ function BoardCanvas({ board }: { board: Board }) {
   };
 
   const startMove = (event: ReactPointerEvent<HTMLElement>, item: BoardItem) => {
-    if (event.button !== 0 || spaceRef.current) return;
+    if (event.button !== 0 || spaceRef.current || toolRef.current === 'pan') return;
     event.preventDefault();
     event.stopPropagation();
-    selectItem(item.id);
+    const activeTool = toolRef.current;
+    let movingIds = selectedIdsRef.current;
+    if (!movingIds.includes(item.id)) {
+      if (activeTool === 'multi') {
+        selectItem(item.id);
+        movingIds = selectedIdsRef.current;
+      } else {
+        selectItem(item.id);
+        movingIds = [item.id];
+      }
+    }
+    const movingItems = items.filter((entry) => movingIds.includes(entry.id));
     const startX = event.clientX;
     const startY = event.clientY;
     const zoom = getViewport().zoom;
@@ -622,13 +747,23 @@ function BoardCanvas({ board }: { board: Board }) {
         moved = true;
         snapshot();
       }
-      let nextX = item.x + dx;
-      let nextY = item.y + dy;
-      if (moveEvent.shiftKey) {
-        nextX = Math.round(nextX / 16) * 16;
-        nextY = Math.round(nextY / 16) * 16;
-      }
-      patchItem(item.id, { x: Math.round(nextX), y: Math.round(nextY) });
+      const snap = moveEvent.shiftKey || activeTool === 'move';
+      const idSet = new Set(movingIds);
+      mutateItems(
+        (_, list) =>
+          list.map((entry) => {
+            if (!idSet.has(entry.id)) return entry;
+            const origin = movingItems.find((moving) => moving.id === entry.id);
+            if (!origin) return entry;
+            let nextX = origin.x + dx;
+            let nextY = origin.y + dy;
+            if (snap) {
+              nextX = Math.round(nextX / 16) * 16;
+              nextY = Math.round(nextY / 16) * 16;
+            }
+            return { ...entry, x: Math.round(nextX), y: Math.round(nextY) };
+          }),
+      );
     };
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
@@ -651,8 +786,8 @@ function BoardCanvas({ board }: { board: Board }) {
     const zoom = getViewport().zoom;
     const startWidth = item.width;
     const startHeight = item.height;
-    const minWidth = item.type === 'image' ? 180 : 200;
-    const minHeight = item.type === 'text' ? 72 : 130;
+    const minWidth = item.type === 'image' ? 180 : item.type === 'tag' ? 100 : 200;
+    const minHeight = item.type === 'text' ? 72 : item.type === 'tag' ? 40 : 130;
     let moved = false;
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -721,7 +856,51 @@ function BoardCanvas({ board }: { board: Board }) {
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Keep the canvas size in sync for the minimap and fit-to-view.
+  const startMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const startX = event.clientX - rect.left;
+    const startY = event.clientY - rect.top;
+    const baseSelection = selectedIdsRef.current;
+    let moved = false;
+    setMarquee({ x: startX, y: startY, w: 0, h: 0 });
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (!moved && Math.hypot(moveEvent.clientX - event.clientX, moveEvent.clientY - event.clientY) < 3) return;
+      moved = true;
+      const currentX = moveEvent.clientX - rect.left;
+      const currentY = moveEvent.clientY - rect.top;
+      setMarquee({
+        x: Math.min(startX, currentX),
+        y: Math.min(startY, currentY),
+        w: Math.abs(currentX - startX),
+        h: Math.abs(currentY - startY),
+      });
+    };
+    const onUp = (upEvent: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setMarquee(null);
+      if (!moved) {
+        if (!upEvent.shiftKey) setSelection([]);
+        return;
+      }
+      const vp = getViewport();
+      const x1 = (Math.min(startX, upEvent.clientX - rect.left) - vp.x) / vp.zoom;
+      const y1 = (Math.min(startY, upEvent.clientY - rect.top) - vp.y) / vp.zoom;
+      const x2 = (Math.max(startX, upEvent.clientX - rect.left) - vp.x) / vp.zoom;
+      const y2 = (Math.max(startY, upEvent.clientY - rect.top) - vp.y) / vp.zoom;
+      const hits = items
+        .filter((item) => item.x < x2 && item.x + item.width > x1 && item.y < y2 && item.y + item.height > y1)
+        .map((item) => item.id);
+      setSelection([...new Set([...baseSelection, ...hits])]);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -732,7 +911,6 @@ function BoardCanvas({ board }: { board: Board }) {
     return () => observer.disconnect();
   }, []);
 
-  // New boards open with all cards in view, whatever the window size is.
   useEffect(() => {
     const current = getBoard();
     if (!current?.needsFit || initialFitDoneRef.current || canvasSize.width < 10 || canvasSize.height < 10) return;
@@ -742,37 +920,35 @@ function BoardCanvas({ board }: { board: Board }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasSize.width, canvasSize.height]);
 
-  // When the docked inspector opens (or the window resizes), keep the selected
-  // card inside the visible canvas by nudging the viewport if needed.
   useEffect(() => {
-    if (!selectedId || canvasSize.width < 10) return;
+    if (selectedIds.length === 0 || canvasSize.width < 10) return;
     const current = getBoard();
     const rect = containerRef.current?.getBoundingClientRect();
     if (!current || !rect) return;
-    const item = current.items.find((entry) => entry.id === selectedId);
-    if (!item) return;
     const vp = current.viewport;
     const margin = 28;
     const topMargin = 76;
     const bottomMargin = 64;
-    const left = item.x * vp.zoom + vp.x;
-    const top = item.y * vp.zoom + vp.y;
-    const right = left + item.width * vp.zoom;
-    const bottom = top + item.height * vp.zoom;
     let dx = 0;
     let dy = 0;
-    if (right > rect.width - margin) dx = rect.width - margin - right;
-    if (left + dx < margin) dx = margin - left;
-    if (bottom > rect.height - bottomMargin) dy = rect.height - bottomMargin - bottom;
-    if (top + dy < topMargin) dy = topMargin - top;
+    for (const id of selectedIds) {
+      const item = current.items.find((entry) => entry.id === id);
+      if (!item) continue;
+      const left = item.x * vp.zoom + vp.x;
+      const top = item.y * vp.zoom + vp.y;
+      const right = left + item.width * vp.zoom;
+      const bottom = top + item.height * vp.zoom;
+      if (right > rect.width - margin) dx = Math.min(dx, rect.width - margin - right);
+      if (left + dx < margin) dx = Math.max(dx, margin - left);
+      if (bottom > rect.height - bottomMargin) dy = Math.min(dy, rect.height - bottomMargin - bottom);
+      if (top + dy < topMargin) dy = Math.max(dy, topMargin - top);
+    }
     if (dx !== 0 || dy !== 0) {
       setViewport({ x: Math.round(vp.x + dx), y: Math.round(vp.y + dy) });
     }
-    // Only react to selection and canvas-size changes, not to manual panning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, selectedConnectionId, canvasSize.width, canvasSize.height]);
+  }, [selectedIds, selectedConnectionId, canvasSize.width, canvasSize.height]);
 
-  // Zoom with Cmd/Ctrl + wheel, pan with the trackpad or mouse wheel.
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -819,10 +995,13 @@ function BoardCanvas({ board }: { board: Board }) {
     return () => element.removeEventListener('wheel', onWheel);
   }, [boardId]);
 
-  // Drop stale selections after undo or a delete.
   useEffect(() => {
-    if (selectedId && !board.items.some((item) => item.id === selectedId)) selectItem(null);
-  }, [board.items, selectedId]);
+    const valid = selectedIds.filter((id) => board.items.some((item) => item.id === id));
+    if (valid.length !== selectedIds.length) {
+      selectedIdsRef.current = valid;
+      setSelectedIds(valid);
+    }
+  }, [board.items, selectedIds]);
   useEffect(() => {
     if (selectedConnectionId && !board.connections.some((connection) => connection.id === selectedConnectionId)) {
       selectedConnectionIdRef.current = null;
@@ -830,7 +1009,6 @@ function BoardCanvas({ board }: { board: Board }) {
     }
   }, [board.connections, selectedConnectionId]);
 
-  // Keyboard shortcuts on the canvas.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (lightboxId) return;
@@ -856,6 +1034,12 @@ function BoardCanvas({ board }: { board: Board }) {
         duplicateSelected();
         return;
       }
+      if (!editing && mod && key === 'a') {
+        event.preventDefault();
+        setSelection(items.map((item) => item.id));
+        setTool('multi');
+        return;
+      }
       if (mod && (key === '=' || key === '+')) {
         event.preventDefault();
         zoomAboutCenter(getViewport().zoom * 1.2);
@@ -871,6 +1055,18 @@ function BoardCanvas({ board }: { board: Board }) {
         zoomAboutCenter(1);
         return;
       }
+      if (!editing && !mod && key === 'v') {
+        setTool('select');
+        return;
+      }
+      if (!editing && !mod && key === 'h') {
+        setTool('pan');
+        return;
+      }
+      if (!editing && !mod && key === 'g') {
+        setTool('move');
+        return;
+      }
       if (event.key === ' ' && !editing && activeTag !== 'BUTTON') {
         event.preventDefault();
         spaceRef.current = true;
@@ -883,7 +1079,8 @@ function BoardCanvas({ board }: { board: Board }) {
         return;
       }
       if (event.key === 'Escape') {
-        selectItem(null);
+        setSelection([]);
+        setCanvasPanelOpen(false);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -905,13 +1102,13 @@ function BoardCanvas({ board }: { board: Board }) {
       window.removeEventListener('blur', onBlur);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardId, selectedId, selectedConnectionId, lightboxId, undo, redo]);
+  }, [boardId, selectedIds, selectedConnectionId, lightboxId, undo, redo, items]);
 
   const patternStyle = useMemo<CSSProperties>(() => {
     const zoom = viewport.zoom;
     const px = viewport.x;
     const py = viewport.y;
-    if (pattern === 'dots') {
+    if (effectivePattern === 'dots') {
       const size = 24 * Math.max(zoom, 0.4);
       return {
         backgroundImage: 'radial-gradient(circle, var(--canvas-dot) 1.3px, transparent 1.5px)',
@@ -919,7 +1116,7 @@ function BoardCanvas({ board }: { board: Board }) {
         backgroundPosition: `${px}px ${py}px`,
       };
     }
-    if (pattern === 'grid') {
+    if (effectivePattern === 'grid') {
       const size = 24 * Math.max(zoom, 0.4);
       return {
         backgroundImage:
@@ -928,7 +1125,7 @@ function BoardCanvas({ board }: { board: Board }) {
         backgroundPosition: `${px}px ${py}px`,
       };
     }
-    if (pattern === 'lines') {
+    if (effectivePattern === 'lines') {
       const size = 28 * Math.max(zoom, 0.4);
       return {
         backgroundImage: 'linear-gradient(to bottom, var(--canvas-dot) 1px, transparent 1px)',
@@ -937,7 +1134,7 @@ function BoardCanvas({ board }: { board: Board }) {
       };
     }
     return {};
-  }, [pattern, viewport]);
+  }, [effectivePattern, viewport]);
 
   const connectionGeo = useMemo(() => {
     const byId = new Map(items.map((item) => [item.id, item]));
@@ -963,32 +1160,47 @@ function BoardCanvas({ board }: { board: Board }) {
     };
   }, [connectingLine]);
 
+  const itemLabel = (item: BoardItem): string => {
+    if (item.type === 'note') return item.title.trim() || t('items.noteTitleShort');
+    if (item.type === 'text') return truncate(item.text.trim() || t('items.text'), 34);
+    if (item.type === 'checklist') return item.title.trim() || t('items.checklist');
+    if (item.type === 'tag') return item.text.trim() || t('items.tag');
+    if (item.type === 'idea') return truncate(item.title || t('items.idea'), 34);
+    return item.caption.trim() || item.name || t('inspector.image');
+  };
+
   const selectedConnectionTitle = useMemo(() => {
     if (!selectedConnection) return null;
     const from = items.find((item) => item.id === selectedConnection.from);
     const to = items.find((item) => item.id === selectedConnection.to);
     if (!from || !to) return null;
     return { from: itemLabel(from), to: itemLabel(to) };
-  }, [items, selectedConnection]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, selectedConnection, t]);
 
   const onCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
     if (event.button === 1) {
       startPan(event);
       return;
     }
     if (event.button !== 0) return;
-    if (spaceRef.current) {
+    if (spaceRef.current || toolRef.current === 'pan') {
       startPan(event);
       return;
     }
-    if (event.target === event.currentTarget) {
-      selectItem(null);
-      startPan(event);
+    if (toolRef.current === 'multi') {
+      startMarquee(event);
+      return;
     }
+    selectConnection(null);
+    setSelection([]);
+    startPan(event);
   };
 
   const onCanvasDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (toolRef.current !== 'select') return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const current = getViewport();
@@ -1018,20 +1230,49 @@ function BoardCanvas({ board }: { board: Board }) {
     void addImportedImages(() => importDroppedFiles(files));
   };
 
-  const canvasClass = `canvas ${spaceHeld ? 'is-space' : ''} ${panning ? 'is-panning' : ''}`;
+  const setBoardCanvas = (patch: Partial<{ pattern: CanvasPattern | 'inherit'; background: string | null }>) => {
+    useAppStore.getState().mutateBoard(
+      boardId,
+      (current) => ({
+        ...current,
+        canvas: {
+          pattern: current.canvas?.pattern ?? 'inherit',
+          background: current.canvas?.background ?? null,
+          ...patch,
+        },
+      }),
+      { history: true },
+    );
+  };
+
+  const handleExport = async () => {
+    const current = getBoard();
+    if (!current) return;
+    const ok = await exportBoard(current);
+    notify(ok ? t('boards.exportDone', { title: current.title }) : t('boards.exportError'));
+  };
+
+  const canvasClass = `canvas ${spaceHeld || tool === 'pan' ? 'is-space' : ''} ${panning ? 'is-panning' : ''} ${tool === 'move' ? 'is-move-tool' : ''}`;
+  const canvasVars = canvasBackground ? ({ '--canvas': canvasBackground } as CSSProperties) : undefined;
 
   return (
     <div className="board-view">
       <header className="board-topbar">
         <div className="board-topbar-main">
-          <span className={`board-glyph board-glyph-lg tint-${board.tint}`}>
-            <BoardGlyph icon={board.icon} size={16} strokeWidth={2} />
-          </span>
+          <button
+            type="button"
+            className={`board-glyph board-glyph-lg board-glyph-btn tint-${board.tint}`}
+            onClick={() => setIconEditorOpen(true)}
+            title={t('board.iconEditTitle')}
+            aria-label={t('board.iconEditAria')}
+          >
+            <BoardGlyph icon={board.icon} customIcon={board.customIcon} size={16} strokeWidth={2} />
+          </button>
           <input
             className="board-title-input"
             value={board.title}
-            placeholder="Board-Name"
-            aria-label="Board-Name"
+            placeholder={t('board.namePlaceholder')}
+            aria-label={t('board.nameAria')}
             maxLength={70}
             spellCheck={false}
             onFocus={() => {
@@ -1048,7 +1289,7 @@ function BoardCanvas({ board }: { board: Board }) {
             onBlur={() => {
               titleSessionRef.current = false;
               if (!getBoard()?.title.trim()) {
-                useAppStore.getState().mutateBoard(boardId, (current) => ({ ...current, title: 'Unbenanntes Board' }));
+                useAppStore.getState().mutateBoard(boardId, (current) => ({ ...current, title: t('board.untitled') }));
               }
             }}
             onKeyDown={(event) => {
@@ -1056,17 +1297,31 @@ function BoardCanvas({ board }: { board: Board }) {
             }}
           />
           <span className="board-topbar-count">
-            {items.length} {items.length === 1 ? 'Karte' : 'Karten'}
+            {items.length} {items.length === 1 ? t('board.countOne', { n: items.length }) : t('board.countMany', { n: items.length })}
           </span>
         </div>
         <div className="board-topbar-actions">
           <button
             type="button"
             className="icon-btn"
+            onClick={() => setCanvasPanelOpen((open) => !open)}
+            title={t('board.canvasSettings')}
+            aria-label={t('board.canvasSettings')}
+            aria-expanded={canvasPanelOpen}
+          >
+            <SlidersHorizontal size={17} strokeWidth={1.9} />
+          </button>
+          <button type="button" className="icon-btn" onClick={() => void handleExport()} title={t('board.export')} aria-label={t('board.export')}>
+            <Download size={17} strokeWidth={1.9} />
+          </button>
+          <span className="topbar-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="icon-btn"
             onClick={() => undo()}
             disabled={!canUndo}
-            title="Rückgängig (⌘Z)"
-            aria-label="Rückgängig"
+            title={`${t('common.undo')} (⌘Z)`}
+            aria-label={t('common.undo')}
           >
             <Undo2 size={17} strokeWidth={1.9} />
           </button>
@@ -1075,254 +1330,396 @@ function BoardCanvas({ board }: { board: Board }) {
             className="icon-btn"
             onClick={() => redo()}
             disabled={!canRedo}
-            title="Wiederholen (⇧⌘Z)"
-            aria-label="Wiederholen"
+            title={`${t('common.redo')} (⇧⌘Z)`}
+            aria-label={t('common.redo')}
           >
             <Redo2 size={17} strokeWidth={1.9} />
           </button>
           <span className="topbar-divider" aria-hidden="true" />
           <span className={`save-pill is-${saveState}`} role="status" aria-live="polite">
             <span className="save-dot" aria-hidden="true" />
-            {saveState === 'saved' ? 'Gespeichert' : saveState === 'saving' ? 'Speichert …' : 'Speichern fehlgeschlagen'}
+            {saveState === 'saved' ? t('common.saved') : saveState === 'saving' ? t('common.saving') : t('common.saveError')}
           </span>
         </div>
       </header>
 
       <div className="board-body">
-      <div
-        className="canvas-wrap"
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-      >
         <div
-          ref={containerRef}
-          className={canvasClass}
-          style={patternStyle}
-          onPointerDown={onCanvasPointerDown}
-          onDoubleClick={onCanvasDoubleClick}
+          className="canvas-wrap"
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+          style={canvasVars}
         >
-          <div
-            className="world"
-            style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
-          >
-            <svg className="connections-layer" width="1" height="1" aria-hidden="true">
-              {connectionGeo.map(({ connection, d, start, end }) => {
-                const selected = connection.id === selectedConnectionId;
-                return (
-                  <g key={connection.id}>
-                    <path
-                      className="edge-hit"
-                      d={d}
-                      onPointerDown={(event) => {
-                        event.stopPropagation();
-                        selectConnection(connection.id);
-                      }}
-                    />
-                    <path className={`edge-line ${selected ? 'is-selected' : ''}`} d={d} />
-                    <circle className={`edge-end ${selected ? 'is-selected' : ''}`} cx={start.x} cy={start.y} r="4.2" />
-                    <circle className={`edge-end ${selected ? 'is-selected' : ''}`} cx={end.x} cy={end.y} r="4.2" />
-                  </g>
-                );
-              })}
-            </svg>
-
-            {items.map((item) => (
-              <BoardItemCard
-                key={item.id}
-                item={item}
-                selected={item.id === selectedId}
-                onSelect={() => selectItem(item.id)}
-                onStartMove={(event) => startMove(event, item)}
-                onStartResize={(event) => startResize(event, item)}
-                onStartConnect={(event, side) => startConnect(event, item, side)}
-                onBeginEdit={snapshot}
-                onPatch={(patch, options) => patchItem(item.id, patch, options?.history === true)}
-                onOpenImage={() => {
-                  if (item.type === 'image') {
-                    selectItem(item.id);
-                    setLightboxId(item.id);
-                  }
-                }}
-              />
+          <div className="canvas-toolbox" data-tour="toolbar" role="toolbar" aria-label={t('tools.label')}>
+            {TOOLS.map(({ id, labelKey, hintKey, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`toolset-btn ${tool === id ? 'is-active' : ''}`}
+                onClick={() => setTool(id)}
+                title={`${t(labelKey)} – ${t(hintKey)}`}
+                aria-label={t(labelKey)}
+                aria-pressed={tool === id}
+              >
+                <Icon size={16} strokeWidth={1.9} aria-hidden="true" />
+                <span>{t(labelKey)}</span>
+              </button>
             ))}
-
-            {tempPath && (
-              <svg className="connections-layer temp-connections" width="1" height="1" aria-hidden="true">
-                <path className="edge-temp" d={tempPath.d} />
-                <circle className="edge-temp-end" cx={tempPath.x2} cy={tempPath.y2} r="5" />
-              </svg>
+            {selectedIds.length > 0 && (
+              <>
+                <span className="toolset-divider" aria-hidden="true" />
+                <span className="toolset-count">{t('board.selectedCount', { n: selectedIds.length })}</span>
+                <button
+                  type="button"
+                  className="toolset-btn toolset-btn-icon"
+                  onClick={() => setSelection([])}
+                  title={t('inspector.deselect')}
+                  aria-label={t('inspector.deselect')}
+                >
+                  <X size={15} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </>
             )}
           </div>
 
-          <div className="canvas-controls" onPointerDown={(event) => event.stopPropagation()}>
+          <div className="component-rail" data-tour="components" role="toolbar" aria-label={t('components.label')}>
+            <span className="component-rail-label" aria-hidden="true">
+              {t('components.label')}
+            </span>
             <button
               type="button"
-              className="canvas-ctrl-btn"
-              onClick={() => zoomAboutCenter(getViewport().zoom / 1.2)}
-              title="Verkleinern (⌘−)"
-              aria-label="Verkleinern"
+              className="rail-btn"
+              data-tip={t('components.addNote')}
+              aria-label={t('components.addNote')}
+              onClick={(event) => {
+                addNoteAt();
+                event.currentTarget.blur();
+              }}
             >
-              <Minus size={16} strokeWidth={2} />
+              <StickyNote size={17} strokeWidth={1.9} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className="canvas-ctrl-zoom"
-              onClick={() => zoomAboutCenter(1)}
-              title="Auf 100 % setzen (⌘0)"
-              aria-label="Auf 100 Prozent setzen"
+              className="rail-btn"
+              data-tip={t('components.addText')}
+              aria-label={t('components.addText')}
+              onClick={(event) => {
+                addText();
+                event.currentTarget.blur();
+              }}
             >
-              {Math.round(viewport.zoom * 100)} %
+              <Type size={17} strokeWidth={1.9} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className="canvas-ctrl-btn"
-              onClick={() => zoomAboutCenter(getViewport().zoom * 1.2)}
-              title="Vergrößern (⌘+)"
-              aria-label="Vergrößern"
+              className="rail-btn"
+              data-tip={t('components.addImage')}
+              aria-label={t('components.addImage')}
+              disabled={importing}
+              onClick={(event) => {
+                handlePickImages();
+                event.currentTarget.blur();
+              }}
             >
-              <Plus size={16} strokeWidth={2} />
+              {importing ? <Loader2 size={17} className="spin" aria-hidden="true" /> : <ImagePlus size={17} strokeWidth={1.9} aria-hidden="true" />}
             </button>
-            <span className="canvas-ctrl-divider" aria-hidden="true" />
-            <button type="button" className="canvas-ctrl-btn" onClick={fitView} title="Alles einpassen" aria-label="Alles einpassen">
-              <Maximize size={15} strokeWidth={2} />
+            <button
+              type="button"
+              className="rail-btn"
+              data-tip={t('components.addChecklist')}
+              aria-label={t('components.addChecklist')}
+              onClick={(event) => {
+                addChecklist();
+                event.currentTarget.blur();
+              }}
+            >
+              <ListChecks size={17} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="rail-btn"
+              data-tip={t('components.addIdea')}
+              aria-label={t('components.addIdea')}
+              onClick={(event) => {
+                addIdea();
+                event.currentTarget.blur();
+              }}
+            >
+              <Lightbulb size={17} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="rail-btn"
+              data-tip={t('components.addTag')}
+              aria-label={t('components.addTag')}
+              onClick={(event) => {
+                addTag();
+                event.currentTarget.blur();
+              }}
+            >
+              <Tag size={17} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
 
-          <MiniMap
-            board={board}
-            canvasWidth={canvasSize.width}
-            canvasHeight={canvasSize.height}
-            onCenter={centerOn}
-          />
+          {canvasPanelOpen && (
+            <div className="canvas-settings-panel" role="dialog" aria-label={t('board.canvasSettingsTitle')}>
+              <div className="canvas-settings-head">
+                <strong>{t('board.canvasSettingsTitle')}</strong>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  onClick={() => setCanvasPanelOpen(false)}
+                  aria-label={t('common.close')}
+                  title={t('common.close')}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="setting-block">
+                <span className="inspector-label">{t('board.canvasPattern')}</span>
+                <div className="pattern-grid" role="radiogroup" aria-label={t('board.canvasPattern')}>
+                  {(['inherit', ...PATTERN_IDS] as (CanvasPattern | 'inherit')[]).map((id) => {
+                    const current = board.canvas?.pattern ?? 'inherit';
+                    const active = current === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`pattern-option ${active ? 'is-selected' : ''}`}
+                        onClick={() => setBoardCanvas({ pattern: id })}
+                      >
+                        <span className={`pattern-preview pattern-preview-${id === 'inherit' ? 'plain' : id}`} aria-hidden="true" />
+                        <span>{t(`pattern.${id}`)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="setting-block">
+                <span className="inspector-label">{t('board.canvasBackground')}</span>
+                <div className="canvas-bg-row">
+                  {CANVAS_BACKGROUNDS.map((color) => {
+                    const active = (board.canvas?.background ?? null) === color;
+                    return (
+                      <button
+                        key={color ?? 'default'}
+                        type="button"
+                        className={`canvas-bg-swatch ${active ? 'is-selected' : ''}`}
+                        style={{ background: color ?? 'var(--panel-3)' }}
+                        onClick={() => setBoardCanvas({ background: color })}
+                        title={color ?? t('board.canvasBackgroundDefault')}
+                        aria-label={color ?? t('board.canvasBackgroundDefault')}
+                        aria-pressed={active}
+                      >
+                        {active && <span className="canvas-bg-check" />}
+                      </button>
+                    );
+                  })}
+                  <label className="canvas-bg-swatch canvas-bg-custom" title={t('accent.custom')}>
+                    <input
+                      type="color"
+                      value={board.canvas?.background ?? (document.documentElement.dataset.theme === 'paper' ? '#f5f0e6' : '#0d1017')}
+                      onChange={(event) => setBoardCanvas({ background: event.target.value })}
+                      aria-label={t('board.canvasBackground')}
+                    />
+                  </label>
+                </div>
+                <p className="inspector-hint">{t('board.canvasBackgroundHint')}</p>
+              </div>
+            </div>
+          )}
 
-          <div className="canvas-hint" aria-hidden="true">
-            Doppelklick: Notiz · Leertaste + Ziehen: Verschieben · ⌘ + Scrollen: Zoomen
+          <div
+            ref={containerRef}
+            className={canvasClass}
+            style={{ ...patternStyle, ...(canvasBackground ? { backgroundColor: canvasBackground } : null) }}
+            onPointerDown={onCanvasPointerDown}
+            onDoubleClick={onCanvasDoubleClick}
+            data-tour="canvas"
+          >
+            <div
+              className="world"
+              style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
+            >
+              <svg className="connections-layer" width="1" height="1" aria-hidden="true">
+                {connectionGeo.map(({ connection, d, start, end }) => {
+                  const selected = connection.id === selectedConnectionId;
+                  return (
+                    <g key={connection.id}>
+                      <path
+                        className="edge-hit"
+                        d={d}
+                        onPointerDown={(event) => {
+                          event.stopPropagation();
+                          selectConnection(connection.id);
+                        }}
+                      />
+                      <path className={`edge-line ${selected ? 'is-selected' : ''}`} d={d} />
+                      <circle className={`edge-end ${selected ? 'is-selected' : ''}`} cx={start.x} cy={start.y} r="4.2" />
+                      <circle className={`edge-end ${selected ? 'is-selected' : ''}`} cx={end.x} cy={end.y} r="4.2" />
+                    </g>
+                  );
+                })}
+              </svg>
+
+              {items.map((item) => (
+                <BoardItemCard
+                  key={item.id}
+                  item={item}
+                  selected={selectedIds.includes(item.id)}
+                  onSelect={(mods) => selectItem(item.id, mods)}
+                  onStartMove={(event) => startMove(event, item)}
+                  onStartResize={(event) => startResize(event, item)}
+                  onStartConnect={(event, side) => startConnect(event, item, side)}
+                  onBeginEdit={snapshot}
+                  onPatch={(patch, options) => patchItem(item.id, patch, options?.history === true)}
+                  onOpenImage={() => {
+                    if (item.type === 'image') {
+                      selectItem(item.id);
+                      setLightboxId(item.id);
+                    }
+                  }}
+                />
+              ))}
+
+              {tempPath && (
+                <svg className="connections-layer temp-connections" width="1" height="1" aria-hidden="true">
+                  <path className="edge-temp" d={tempPath.d} />
+                  <circle className="edge-temp-end" cx={tempPath.x2} cy={tempPath.y2} r="5" />
+                </svg>
+              )}
+            </div>
+
+            {marquee && (
+              <div
+                className="canvas-marquee"
+                style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
+                aria-hidden="true"
+              />
+            )}
+
+            <div className="canvas-controls" onPointerDown={(event) => event.stopPropagation()}>
+              <button
+                type="button"
+                className="canvas-ctrl-btn"
+                onClick={() => zoomAboutCenter(getViewport().zoom / 1.2)}
+                title={t('board.zoomOut')}
+                aria-label={t('board.zoomOut')}
+              >
+                <Minus size={16} strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                className="canvas-ctrl-zoom"
+                onClick={() => zoomAboutCenter(1)}
+                title={t('board.zoomReset')}
+                aria-label={t('board.zoomResetAria')}
+              >
+                {Math.round(viewport.zoom * 100)} %
+              </button>
+              <button
+                type="button"
+                className="canvas-ctrl-btn"
+                onClick={() => zoomAboutCenter(getViewport().zoom * 1.2)}
+                title={t('board.zoomIn')}
+                aria-label={t('board.zoomIn')}
+              >
+                <Plus size={16} strokeWidth={2} />
+              </button>
+              <span className="canvas-ctrl-divider" aria-hidden="true" />
+              <button type="button" className="canvas-ctrl-btn" onClick={fitView} title={t('board.fit')} aria-label={t('board.fit')}>
+                <Maximize size={15} strokeWidth={2} />
+              </button>
+            </div>
+
+            <MiniMap board={board} canvasWidth={canvasSize.width} canvasHeight={canvasSize.height} onCenter={centerOn} />
+
+            <div className="canvas-hint" aria-hidden="true">
+              {t('board.hint')}
+            </div>
+
+            {items.length === 0 && (
+              <div className="canvas-empty">
+                <span className="canvas-empty-icon">
+                  <Sparkles size={26} strokeWidth={1.6} aria-hidden="true" />
+                </span>
+                <h2>{t('board.emptyTitle')}</h2>
+                <p>{t('board.emptyBody')}</p>
+                <div className="canvas-empty-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={(event) => {
+                      addNoteAt();
+                      event.currentTarget.blur();
+                    }}
+                  >
+                    <StickyNote size={16} strokeWidth={2} aria-hidden="true" />
+                    {t('board.firstNote')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={(event) => {
+                      handlePickImages();
+                      event.currentTarget.blur();
+                    }}
+                    disabled={importing}
+                  >
+                    {importing ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <ImagePlus size={16} strokeWidth={2} aria-hidden="true" />}
+                    {t('board.addImage')}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {items.length === 0 && (
-            <div className="canvas-empty">
-              <span className="canvas-empty-icon">
-                <Sparkles size={26} strokeWidth={1.6} aria-hidden="true" />
-              </span>
-              <h2>Noch ist hier Platz.</h2>
-              <p>Füge deine erste Notiz hinzu, schreibe einen Gedanken oder ziehe Bilder aus dem Finder hierher.</p>
-              <div className="canvas-empty-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={(event) => {
-                    addNoteAt();
-                    event.currentTarget.blur();
-                  }}
-                >
-                  <StickyNote size={16} strokeWidth={2} aria-hidden="true" />
-                  Erste Notiz
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={(event) => {
-                    handlePickImages();
-                    event.currentTarget.blur();
-                  }}
-                  disabled={importing}
-                >
-                  {importing ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <ImagePlus size={16} strokeWidth={2} aria-hidden="true" />}
-                  Bild hinzufügen
-                </button>
+          {dropActive && (
+            <div className="drop-overlay" aria-hidden="true">
+              <div className="drop-card">
+                <ImagePlus size={28} strokeWidth={1.6} />
+                <strong>{t('board.dropTitle')}</strong>
+                <span>{t('board.dropBody')}</span>
               </div>
             </div>
           )}
         </div>
 
-        <div className="canvas-toolbar" role="toolbar" aria-label="Karten hinzufügen" onPointerDown={(event) => event.stopPropagation()}>
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={(event) => {
-              addNoteAt();
-              event.currentTarget.blur();
+        {(selectedIds.length > 0 || selectedConnectionTitle) && (
+          <Inspector
+            item={selectedItem}
+            selectedCount={selectedIds.length}
+            connectionTitle={selectedConnectionTitle}
+            onChange={(patch, history) => {
+              if (selectedIds.length === 1) patchItem(selectedIds[0], patch, history === true);
             }}
-            title="Notiz hinzufügen"
-          >
-            <StickyNote size={16} strokeWidth={1.9} aria-hidden="true" />
-            <span>Notiz</span>
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={(event) => {
-              addText();
-              event.currentTarget.blur();
+            onDelete={deleteSelected}
+            onDuplicate={duplicateSelected}
+            onBringFront={bringToFront}
+            onSendBack={sendToBack}
+            onOpenImage={() => {
+              if (selectedItem?.type === 'image') setLightboxId(selectedItem.id);
             }}
-            title="Text hinzufügen"
-          >
-            <Type size={16} strokeWidth={1.9} aria-hidden="true" />
-            <span>Text</span>
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={(event) => {
-              handlePickImages();
-              event.currentTarget.blur();
+            onRerollIdea={() => {
+              if (selectedItem?.type === 'idea') rerollIdeaItem(selectedItem);
             }}
-            disabled={importing}
-            title="Bild in Originalqualität hinzufügen"
-          >
-            {importing ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <ImagePlus size={16} strokeWidth={1.9} aria-hidden="true" />}
-            <span>Bild</span>
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={(event) => {
-              addChecklist();
-              event.currentTarget.blur();
+            onClearSelection={() => setSelection([])}
+            onClose={() => {
+              setSelection([]);
+              selectConnection(null);
             }}
-            title="Checkliste hinzufügen"
-          >
-            <ListChecks size={16} strokeWidth={1.9} aria-hidden="true" />
-            <span>Checkliste</span>
-          </button>
-        </div>
-
-        {dropActive && (
-          <div className="drop-overlay" aria-hidden="true">
-            <div className="drop-card">
-              <ImagePlus size={28} strokeWidth={1.6} />
-              <strong>Bilder hier ablegen</strong>
-              <span>Originaldateien bleiben in voller Auflösung erhalten.</span>
-            </div>
-          </div>
+          />
         )}
-      </div>
-
-      {(selectedItem || selectedConnectionTitle) && (
-        <Inspector
-          item={selectedItem}
-          connectionTitle={selectedConnectionTitle}
-          onChange={(patch, history) => {
-            if (selectedId) patchItem(selectedId, patch, history === true);
-          }}
-          onDelete={deleteSelected}
-          onDuplicate={duplicateSelected}
-          onBringFront={bringToFront}
-          onSendBack={sendToBack}
-          onOpenImage={() => {
-            if (selectedItem?.type === 'image') setLightboxId(selectedItem.id);
-          }}
-          onClose={() => {
-            selectItem(null);
-          }}
-        />
-      )}
       </div>
 
       {lightboxItem && lightboxItem.type === 'image' && (
         <Lightbox item={lightboxItem} onClose={() => setLightboxId(null)} />
       )}
+
+      {iconEditorOpen && <IconEditorModal board={board} onClose={() => setIconEditorOpen(false)} />}
     </div>
   );
 }

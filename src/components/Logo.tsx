@@ -1,3 +1,5 @@
+import { useT } from '../i18n/useT';
+
 export function LogoMark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false" style={{ flex: '0 0 auto' }}>
@@ -22,13 +24,14 @@ export function LogoMark({ size = 28 }: { size?: number }) {
 }
 
 export function Brand({ compact = false }: { compact?: boolean }) {
+  const t = useT();
   return (
     <div className={`brand ${compact ? 'brand-compact' : ''}`}>
       <LogoMark size={compact ? 30 : 32} />
       {!compact && (
         <div className="brand-copy">
           <span className="brand-name">donote</span>
-          <span className="brand-tag">Denkraum für Spielideen</span>
+          <span className="brand-tag">{t('nav.brandTag')}</span>
         </div>
       )}
     </div>

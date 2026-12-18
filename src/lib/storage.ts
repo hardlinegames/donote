@@ -12,6 +12,14 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/gif': 'gif',
   'image/avif': 'avif',
 };
+const EXT_TO_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+};
 const blobUrls = new Map<string, string>();
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -172,6 +180,109 @@ export async function openDataFolder(): Promise<boolean> {
   if (!bridge) return false;
   try {
     return await bridge.openDataFolder();
+  } catch {
+    return false;
+  }
+}
+
+function base64ToBlob(data: string, mime: string): Blob {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: mime });
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      resolve(result.includes(',') ? result.slice(result.indexOf(',') + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Reads an image as base64 (for board export). */
+export async function readImageBase64(key: string): Promise<string | null> {
+  try {
+    if (bridge?.readImageBase64) return await bridge.readImageBase64(key);
+    const blob = await idbGet(key);
+    if (!blob) return null;
+    return await blobToBase64(blob);
+  } catch {
+    return null;
+  }
+}
+
+/** Stores image bytes as a new media file (for board import). */
+export async function importImageBase64(data: string, name: string): Promise<ImportedImage | null> {
+  const ext = name.toLowerCase().split('.').pop() ?? 'png';
+  const normalized = ext === 'jpeg' ? 'jpg' : ext;
+  const mime = EXT_TO_MIME[normalized] ?? 'image/png';
+  if (bridge?.importImageData) return await bridge.importImageData({ data, name, ext: normalized });
+  return await browserSaveBlob(base64ToBlob(data, mime), name);
+}
+
+/** Saves a text file via dialog (desktop) or download (browser). */
+export async function exportTextFile(defaultName: string, content: string): Promise<boolean> {
+  try {
+    if (bridge?.saveTextFile) return await bridge.saveTextFile(defaultName, content);
+    const blob = new Blob([content], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = defaultName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return true;
+  } catch (error) {
+    console.error('Datei konnte nicht exportiert werden:', error);
+    return false;
+  }
+}
+
+export interface PickedTextFile {
+  name: string;
+  content: string;
+}
+
+/** Opens a text file via dialog (desktop) or file input (browser). */
+export async function pickTextFile(accept: string): Promise<PickedTextFile | null> {
+  if (bridge?.openTextFile) return await bridge.openTextFile();
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    let finished = false;
+    const finish = (file: PickedTextFile | null) => {
+      if (finished) return;
+      finished = true;
+      input.remove();
+      resolve(file);
+    };
+    input.addEventListener('change', async () => {
+      const selected = input.files?.[0];
+      if (!selected) {
+        finish(null);
+        return;
+      }
+      finish({ name: selected.name, content: await selected.text() });
+    });
+    input.addEventListener('cancel', () => finish(null));
+    input.click();
+  });
+}
+
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     return false;
   }
