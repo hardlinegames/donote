@@ -1384,9 +1384,6 @@ function BoardCanvas({ board }: { board: Board }) {
           </div>
 
           <div className="component-rail" data-tour="components" role="toolbar" aria-label={t('components.label')}>
-            <span className="component-rail-label" aria-hidden="true">
-              {t('components.label')}
-            </span>
             <button
               type="button"
               className="rail-btn"

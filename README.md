@@ -2,7 +2,9 @@
 
 Der lokale Denkraum für Spielideen. Donote ist eine macOS-Desktop-App für Gamedevs: Ideen sammeln, auf freien Boards anordnen, mit Bildern in Originalqualität denken und mit dem Ideenfinder neue Kombinationen finden. Clean, fokussiert, auf Deutsch und Englisch und **100 % offline** (bis auf die optionale Update-Prüfung auf GitHub).
 
-Aktuelle Version: **1.1.0** – die Version steht in der Seitenleiste und unter **Einstellungen → Über**.
+Aktuelle Version: **1.1.1** – die Version steht in der Seitenleiste und unter **Einstellungen → Über**.
+
+Die Roadmap mit geplanten Features und offenen Issues steht in [Issue #1](https://github.com/hardlinegames/donote/issues/1).
 
 ## Funktionen
 
